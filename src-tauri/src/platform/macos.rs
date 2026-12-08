@@ -102,7 +102,11 @@ impl PlatformAdapter for MacOs {
     }
 
     fn input_activity(&self) -> Option<InputActivity> {
-        if self.permission_status(PermissionKind::InputMonitoring) != PermissionState::Granted {
+        // The TCC preflight is an XPC round trip (~1% CPU at 1 Hz): re-check every 10th call only.
+        if INPUT_CALLS.fetch_add(1, Relaxed).is_multiple_of(10) {
+            INPUT_OK.store(self.permission_status(PermissionKind::InputMonitoring) == PermissionState::Granted, Relaxed);
+        }
+        if !INPUT_OK.load(Relaxed) {
             return None;
         }
         if !TAP_STARTED.swap(true, Relaxed) {
@@ -192,6 +196,8 @@ unsafe extern "C" {
 // ---------- input activity: listen-only event tap, counts only ----------
 
 static TAP_STARTED: AtomicBool = AtomicBool::new(false);
+static INPUT_OK: AtomicBool = AtomicBool::new(false);
+static INPUT_CALLS: AtomicU32 = AtomicU32::new(0);
 static TAP: AtomicPtr<CFMachPort> = AtomicPtr::new(null_mut());
 static KEYS: AtomicU32 = AtomicU32::new(0);
 static MOUSE: AtomicU32 = AtomicU32::new(0);

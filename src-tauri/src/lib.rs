@@ -41,6 +41,9 @@ struct Backend {
     quit_ready: AtomicBool,
     /// Re-send "world" on the next tick even if unchanged (new primary overlay, unpause).
     world_dirty: AtomicBool,
+    /// Re-send "cursor" once at this time even if unchanged: a new primary overlay must learn where
+    /// a resting cursor is (2 s after `overlay_info`, once its listeners are up).
+    cursor_resend: Mutex<Option<Instant>>,
 }
 
 impl Backend {
@@ -97,6 +100,7 @@ fn create_overlay(app: &AppHandle, m: &Monitor, show: bool) -> tauri::Result<Web
     // page (the WKWebView floor). Diagnostic only; unset in normal use.
     let url = match std::env::var("DESKAT_PERF") {
         Ok(v) if v == "blank" => WebviewUrl::App("perf-blank.html".into()),
+        Ok(v) if v.starts_with("page:") => WebviewUrl::App(v[5..].into()), // TEMP-PERF
         Ok(v) => WebviewUrl::App(format!("index.html?perf={v}").into()),
         Err(_) => WebviewUrl::App("index.html".into()),
     };
@@ -207,6 +211,16 @@ struct CursorPos {
     y: f64,
 }
 
+/// "cursor" goes out at the full 60 Hz within this many art px of a hit region (cat, toys; > the
+/// overlay's TRACK_ART * 1.3 head-tracking range, so tracking/batting/stalking see every move at
+/// any zoom), at least CURSOR_NEAR_MIN points, or while capture is on (drag, laser)...
+const CURSOR_NEAR_ART: f64 = 700.0;
+const CURSOR_NEAR_MIN: f64 = 450.0;
+/// ...and on every Nth poll (~4 Hz) elsewhere: enough for the brain (1-2 s ticks), the "cursor is
+/// around / idle" timers and a far head turn, at 1/15 of the IPC cost (each emit is a script
+/// evaluation in the webview, ~2 ms of CPU across the processes).
+const CURSOR_FAR_EVERY: u32 = 15;
+
 /// §2 rule 4: ~60 Hz cursor poll. Per overlay: interactive iff the cursor is inside it and over
 /// an opaque region pixel (or capture is on); click-through toggled only on change. Also emits
 /// "cursor" when it moved, and checks the screens once a second on the main thread.
@@ -232,17 +246,27 @@ fn spawn_poller(app: AppHandle) {
                     continue;
                 }
                 let (cx, cy) = synthetic.as_deref().map_or_else(|| p.cursor_position(), |mode| fake_cursor(&st, mode, tick));
-                if (cx, cy) != last {
-                    last = (cx, cy);
-                    emit_primary(&app, "cursor", CursorPos { x: cx, y: cy });
+                {
+                    let mut r = st.cursor_resend.lock().unwrap();
+                    if r.is_some_and(|t| Instant::now() >= t) {
+                        *r = None;
+                        last = (f64::NAN, f64::NAN);
+                    }
                 }
-                let active = {
+                let (active, near) = {
                     let mut h = st.hit.lock().unwrap();
                     if h.capture_until.is_some_and(|t| Instant::now() >= t) {
                         h.capture_until = None;
                     }
-                    h.capture_until.is_some() || h.regions.hit(cx, cy)
+                    let capture = h.capture_until.is_some();
+                    (capture || h.regions.hit(cx, cy), capture || h.regions.near(cx, cy, CURSOR_NEAR_ART, CURSOR_NEAR_MIN))
                 };
+                // Each emit is a script evaluation in the webview: full rate only where the cat can
+                // react to it; the last position always gets through on a later tick.
+                if (cx, cy) != last && (near || tick.is_multiple_of(CURSOR_FAR_EVERY)) {
+                    last = (cx, cy);
+                    emit_primary(&app, "cursor", CursorPos { x: cx, y: cy });
+                }
                 // Window setters only post to the event loop (never block), so calling them under
                 // the lock cannot deadlock with the main thread.
                 for o in st.overlays.lock().unwrap().iter_mut() {
@@ -344,6 +368,7 @@ fn overlay_info(window: WebviewWindow, st: tauri::State<Backend>) -> Result<Over
         .ok_or_else(|| format!("{} is not an overlay window", window.label()))?;
     if monitor.primary {
         st.world_dirty.store(true, Relaxed); // its listeners are up now: send the world again
+        *st.cursor_resend.lock().unwrap() = Some(Instant::now() + Duration::from_secs(2));
     }
     Ok(OverlayInfo { monitor, monitors })
 }

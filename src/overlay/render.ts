@@ -1,7 +1,7 @@
 // Draws the cat in its own small Pixi canvas (cell + padding for effects/transforms), moved with a CSS
 // transform; redraws only when something visible changed. Applies animations.json transforms and
 // effects (static props, bursts, continuous particles).
-import { Application, Container, Sprite, type Texture, type TextureSource } from "pixi.js";
+import { Application, Container, Sprite, Ticker, type Texture, type TextureSource } from "pixi.js";
 import { frameTexture, loadSource } from "../sprites";
 import type { EffectAttach, FrameSprite, SheetSprites, SpritesFile, Transform } from "../types/assets";
 import type { DrawItem } from "../types/ipc";
@@ -34,6 +34,7 @@ function transformState(c: Clip, frame: number, clipT: number, frameT0: number) 
         every = 0;
         break;
       case "breathe":
+        if (location.search.includes("X3")) break; // TEMP-PERF
         sy *= 1 + (t.scaleY - 1) * (0.5 - 0.5 * Math.cos((2 * Math.PI * clipT) / t.periodMs));
         every = Math.min(every, 100);
         break;
@@ -93,9 +94,16 @@ export class CatRenderer {
 
   private constructor() {}
 
-  static async create(sprites: SpritesFile): Promise<CatRenderer> {
+  static async create(sprites: SpritesFile, atlas: TextureSource): Promise<CatRenderer> {
     const r = new CatRenderer();
-    await r.app.init({ width: 1, height: 1, backgroundAlpha: 0, resolution: devicePixelRatio, autoDensity: true, roundPixels: false, antialias: false, autoStart: false });
+    await r.app.init({ width: 1, height: 1, backgroundAlpha: 0, resolution: devicePixelRatio, autoDensity: true, roundPixels: false, antialias: false, autoStart: false, powerPreference: "low-power" });
+    // Perf (M5): Pixi's EventSystem and GC scheduler hang off Ticker.system, which runs rAF at 60 Hz
+    // forever (wakes WebContent and the app's display link even while the cat sleeps). We render on
+    // demand and use no Pixi events; the texture GC is moot (the sheets stay in use).
+    Ticker.system.autoStart = false;
+    Ticker.system.stop();
+    // A WebGL context loss would need the decoded images freed below: start over instead.
+    r.app.canvas.addEventListener("webglcontextlost", () => location.reload());
     document.body.appendChild(r.app.canvas);
     r.body.addChild(r.sprite);
     r.root.addChild(r.back, r.body, r.front);
@@ -108,7 +116,17 @@ export class CatRenderer {
     };
     await load("object", sprites.objects);
     await load("effect", sprites.effects);
+    for (const src of [atlas, ...new Set([...r.sheets.values()].map((s) => s.textures[0]!.source))]) r.toGpu(src);
     return r;
+  }
+
+  /** Uploads `source` now and frees its decoded copy (the atlas is ~22 MB of RGBA): Pixi reads it
+   * again only to re-upload, i.e. after a context loss (handled by a reload) or its texture GC
+   * (never runs: Ticker.system is stopped). */
+  private toGpu(source: TextureSource) {
+    this.app.renderer.texture.initSource(source);
+    const res: unknown = source.resource;
+    if (res instanceof ImageBitmap) res.close();
   }
 
   /** Draws `cat` if anything visible changed; `origin` = this window's global top-left. Returns ms until a redraw is needed. */
@@ -152,7 +170,17 @@ export class CatRenderer {
     const pos = `${this.cellX - PAD * u - origin.x}px, ${this.cellY - PAD * u - origin.y}px`;
     if (pos !== this.last.pos) this.app.canvas.style.transform = `translate(${pos})`;
     this.last.pos = pos;
-    return this.particles.length ? 0 : tf.every;
+    if (this.particles.length) return 0;
+    if (tf.every < 100) return tf.every;
+    // Slow transforms (breathe): sleep until the quantized look actually changes (~3 wakes/s
+    // while asleep instead of 10). Scans ahead in 25 ms steps.
+    const look = (t: number) => {
+      const o = transformState(c, p.frame, t, p.frameT0);
+      return `${o.dx},${o.dy},${o.sx},${o.sy},${o.rot}`;
+    };
+    const now = look(p.clipT);
+    for (let d = 25; d < 2000; d += 25) if (look(p.clipT + d) !== now) return d;
+    return 2000;
   }
 
   /** The same scene as DrawItems for a secondary overlay (transforms other than offset/rotation dropped). */

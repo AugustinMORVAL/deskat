@@ -21,6 +21,8 @@ const SAVE_EVERY_MS = 30_000;
 const SAVE_ON_DELTA = 5; // a need moved this much since the last save
 const CURSOR_RECENT_MS = 15_000; // cursor counts as "around" this long after it last moved
 const ATTENTION_PX = 250; // logical px: cursor this close = attention (affection rises)
+const HIT_NEAR_PX = 300; // logical px: cursor this close to a hit region = its updates go out every frame (< Rust's CURSOR_NEAR_MIN, so the cursor is fresh here)
+const HIT_FAR_MS = 200; // else at most this often
 
 let info: OverlayInfo = await host.overlayInfo();
 world.monitors = info.monitors;
@@ -41,8 +43,9 @@ async function runPrimary() {
   const sprites = await loadSprites();
   const file = animationsJson as AnimationsFile;
   const ch = sprites.characters[file.character]!;
-  const lib = buildClips(file, sprites, await loadSource(ch.image));
-  const renderer = await CatRenderer.create(sprites);
+  const atlas = await loadSource(ch.image);
+  const lib = buildClips(file, sprites, atlas);
+  const renderer = await CatRenderer.create(sprites, atlas);
   const cat = new Cat(lib);
 
   // ---------- restore (needs with capped offline decay, position on its monitor) ----------
@@ -93,21 +96,32 @@ async function runPrimary() {
   // ---------- outputs: hit region and secondary draw lists, only on change ----------
   let lastHit = "";
   let lastMask: unknown = null;
-  const syncHit = () => {
+  let hitAt = -Infinity;
+  /** Returns ms until it needs another call (a throttled update is pending), else Infinity. */
+  const syncHit = (now: number): number => {
     if (m4.hidden()) {
       // M5: napping out of sight: no cat region (toys keep theirs)
       const key = `hidden|${m4.hitKey()}`;
       if (key !== lastHit) host.setHitRegions(m4.hitRegions());
       [lastHit, lastMask] = [key, null];
-      return;
+      return Infinity;
     }
     const mask = cat.player.clip.masks[cat.player.frame]!;
     const key = `${renderer.cellX},${renderer.cellY},${cat.unit},${cat.mirrored}|${m4.hitKey()}`;
-    if (key === lastHit && mask === lastMask) return;
+    if (key === lastHit && mask === lastMask) return Infinity;
     // The mask (~5 KB) is only sent when the frame changes; moves send the position alone.
-    host.setHitRegions([{ id: "cat", x: renderer.cellX, y: renderer.cellY, scale: cat.unit, mirrored: cat.mirrored, maskW: mask.w, maskH: mask.h, ...(mask !== lastMask ? { mask: mask.mask } : {}) }, ...m4.hitRegions()]);
+    const regions = [{ id: "cat", x: renderer.cellX, y: renderer.cellY, scale: cat.unit, mirrored: cat.mirrored, maskW: mask.w, maskH: mask.h, ...(mask !== lastMask ? { mask: mask.mask } : {}) }, ...m4.hitRegions()];
+    // Perf (M5): each update is an IPC round trip. With the cursor away from every region, a walk
+    // sends at most HIT_FAR_MS-spaced updates (and the loop comes back for the last one). Not known
+    // yet (no move since launch; Rust re-sends it 2 s after overlay_info) counts as away.
+    const cur = world.cursor;
+    const near = !!cur && regions.some((r) => cur.x > r.x - HIT_NEAR_PX && cur.x < r.x + r.maskW * r.scale + HIT_NEAR_PX && cur.y > r.y - HIT_NEAR_PX && cur.y < r.y + r.maskH * r.scale + HIT_NEAR_PX);
+    if (!near && now - hitAt < HIT_FAR_MS) return HIT_FAR_MS - (now - hitAt);
+    host.setHitRegions(regions);
+    hitAt = now;
     lastHit = key;
     lastMask = mask;
+    return Infinity;
   };
   const drawn = new Map<string, string>();
   const syncDraw = () => {
@@ -145,9 +159,10 @@ async function runPrimary() {
     const vis = hidden ? "hidden" : "";
     if (renderer.app.canvas.style.visibility !== vis) renderer.app.canvas.style.visibility = vis;
     let next = Math.min(brain.update(now), interact.update(dt), cat.update(dt), hidden ? Infinity : renderer.present(cat, dt, info.monitor.frame), m4.step(now, dt, gliding));
-    syncHit();
+    next = Math.min(next, syncHit(now));
     syncDraw();
     if (location.search.includes("X1")) next = Math.max(next, 1000); // TEMP-PERF
+    if (location.search.includes("X2") && performance.now() > 15000) return; // TEMP-PERF
     if (next <= 16) raf = requestAnimationFrame(step);
     else if (next < Infinity) timer = window.setTimeout(step, next);
     else timer = window.setTimeout(step, 1000); // never fully idle: the brain still ticks
@@ -224,9 +239,9 @@ async function runPrimary() {
   }
   // Perf harness (DESKAT_PERF env in Rust -> ?perf=): pins the cat asleep or pacing for CPU/RAM measurements.
   const perf = new URLSearchParams(location.search).get("perf");
-  if (perf?.startsWith("sleep") || perf === "walk")
+  if (perf?.startsWith("sleep") || perf === "walk" || perf === "idle")
     brain.interrupt({ id: "perf", score: () => 0, *run(c) {
-      if (perf !== "walk") yield c.goTo("sleep");
+      if (perf !== "walk") yield c.goTo(perf === "idle" ? "idle" : "sleep");
       for (;;) yield perf !== "walk" ? { until: () => false } : c.walkTo(c.x < (c.range[0] + c.range[1]) / 2 ? c.range[1] - 50 : c.range[0] + 50);
     } }, PRIORITY.DRAG);
   step();

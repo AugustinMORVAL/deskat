@@ -91,10 +91,11 @@ impl Regions {
         self.0.values().any(|m| m.hit(x, y))
     }
 
-    /// Point within `r` logical points of some region's cell box (empty set: false).
-    pub fn near(&self, x: f64, y: f64, r: f64) -> bool {
+    /// Point within `art` art pixels (at the region's scale, at least `min` points) of some
+    /// region's cell box. Empty set: false.
+    pub fn near(&self, x: f64, y: f64, art: f64, min: f64) -> bool {
         self.0.values().any(|m| {
-            let (w, h) = (m.w as f64 * m.scale, m.h as f64 * m.scale);
+            let (w, h, r) = (m.w as f64 * m.scale, m.h as f64 * m.scale, (art * m.scale).max(min));
             x > m.x - r && x < m.x + w + r && y > m.y - r && y < m.y + h + r
         })
     }
@@ -218,6 +219,15 @@ mod regions_tests {
     // 8x1 masks: "gA==" = pixel 0 opaque, "AQ==" = pixel 7 opaque.
     fn r(id: &str, x: f64, mask: Option<&str>) -> HitRegion {
         HitRegion { id: id.into(), x, y: 0.0, scale: 1.0, mirrored: false, mask_w: 8, mask_h: 1, mask: mask.map(Into::into) }
+    }
+
+    #[test]
+    fn near_scales_with_the_region() {
+        let mut rs = Regions::default();
+        rs.replace(&[r("cat", 100.0, Some("gA=="))]).unwrap(); // 8x1 cell at (100, 0), scale 1
+        assert!(rs.near(150.0, 1.0, 50.0, 0.0) && !rs.near(160.0, 1.0, 50.0, 0.0));
+        assert!(rs.near(160.0, 1.0, 50.0, 60.0)); // the floor in points wins
+        assert!(!Regions::default().near(0.0, 0.0, 1e9, 1e9));
     }
 
     #[test]
