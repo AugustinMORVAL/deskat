@@ -50,9 +50,16 @@ ORIGINALS = A.MOVES["source_rows"]
 ORIG_POSES = {   # the 8 rows of the original sheet, redrawn from text in the new style (same layout as the groom test)
     "idle": ["standing still on all four paws, relaxed, tail down", "same, ears slightly turned", "same, eyes half closed (blink)",
              "same, eyes closed (blink)", "same, eyes open again", "same as 1"],
-    "walk": ["walking, right front leg forward, left back leg forward (every walk frame has clearly different leg positions)", "walking, legs passing under the body",
-             "walking, left front leg forward, right back leg forward", "walking, legs passing under the body, head slightly lower",
-             "walking, right front leg reaching forward", "walking, legs passing under the body, tail relaxed as in frame 1"],
+    # Every walk frame names a lifted paw: "legs passing under the body" came back as the still standing base
+    # (four paws planted) in 12 of 12 candidates. Head height and tail stay the same in all six frames.
+    "walk": ["walking, right front leg reaching forward, left back leg stretched back, tail low behind (every walk frame "
+             "has clearly different leg positions, never all four paws flat on the ground; the cat stays exactly as big as "
+             "in image 1, and its tail stays low behind it in every frame, never raised or curled up)",
+             "walking, left front paw lifted and bent, swinging forward, tail low behind",
+             "walking, left front paw stepping down forward, right back paw lifted, tail low behind",
+             "walking, left front leg reaching forward, right back leg stretched back, tail low behind",
+             "walking, right front paw lifted and bent, swinging forward, tail low behind",
+             "walking, right front paw stepping down forward, left back paw lifted, tail low behind"],
     "run": ["galloping, all four legs gathered under the body", "galloping, front legs reaching forward, back legs pushing off",
             "galloping, body fully stretched, airborne, front legs forward and back legs back",
             "galloping, front paws landing, back legs in the air", "galloping, back legs swinging forward under the body",

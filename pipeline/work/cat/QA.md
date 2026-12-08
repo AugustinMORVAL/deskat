@@ -155,8 +155,8 @@
 - flags: none
 
 ## walk
-- frames from sheets [1, 1, 1, 1, 1, 1] (picked by agent)
-- areas: [8050, 8483, 8475, 7959, 7757, 8200], palette: shared
+- frames from sheets [24, 24, 24, 24, 24, 24] (picked by agent)
+- areas: [7285, 7392, 7580, 7206, 7068, 7185], palette: shared
 - flags: none
 
 ## zoomies
