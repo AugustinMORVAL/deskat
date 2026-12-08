@@ -144,8 +144,8 @@
   - frame 5 vs 4: area 6726 vs 5802
 
 ## stretch
-- frames from sheets [11, 11, 11, 11, 11, 11] (picked by agent)
-- areas: [6616, 6353, 6255, 6149, 6493, 6211], palette: shared
+- frames from sheets [15, 15, 15, 15, 15, 15] (picked by agent)
+- areas: [6634, 6479, 6443, 5622, 5958, 6389], palette: shared
 - flags: none
 
 ## tail_chase
