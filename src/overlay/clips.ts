@@ -13,9 +13,11 @@ export interface Clip extends ResolvedAnim, PlayClip {
 
 // Ground distance per frame of the distance-driven gaits, in art px. Calibration knobs: raise if the
 // paws look like they slide backwards, lower if forwards (walk measured in M1).
-// Generated rows (assets/, pipeline/): walk measured at ~5 art px/frame (M1). Run has no drawn flight
-// phase, so it uses its planted-paw stride. Re-measure when a row is regenerated.
-export const STRIDE: Record<string, number> = { walk: 5, run: 14 };
+// Generated rows (assets/, pipeline/), re-measured after the 2026-12 regeneration. The walk's planted paws
+// are drawn nearly in place (1-2 px/frame), so walk uses the lifted front paw's reach: ~33 art px per
+// 6-frame cycle. Run: front-paw reach between landings (~28 px) plus the drawn flight (frame 3).
+// At fps 15 / 12 and 0.5 pt per art px (Retina): walk ~45 pt/s, run ~60 pt/s. Re-measure when a row is regenerated.
+export const STRIDE: Record<string, number> = { walk: 6, run: 10 };
 
 export function buildClips(file: AnimationsFile, sprites: SpritesFile, source: TextureSource): Map<string, Clip> {
   const lib = new Map<string, Clip>();

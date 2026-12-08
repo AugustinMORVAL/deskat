@@ -18,7 +18,7 @@
       "id": "walk",
       "source": {"row":"iris/walk"},
       "frames": 6,
-      "fps": 12,
+      "fps": 15,
       "playback": "loop",
       "mirrorable": true,
       "anchor": "feet",
@@ -34,7 +34,6 @@
       "mirrorable": true,
       "anchor": "feet",
       "transitions": ["walk","idle","jump","pounce","startle","scruff_dangle"],
-      "transforms": [{"type":"bob","amplitudePx":2,"periodMs":250}],
       "mask": "iris/run"
     },
     {
@@ -68,7 +67,7 @@
       "playback": "one_shot",
       "mirrorable": true,
       "anchor": "feet",
-      "events": [{"frame":1,"name":"take_off"},{"frame":4,"name":"land"}],
+      "events": [{"frame":2,"name":"take_off"},{"frame":4,"name":"land"}],
       "transitions": ["idle","walk","run","hang","scruff_dangle"],
       "transforms": [{"type":"squash","scaleX":1.12,"scaleY":0.88,"durationMs":120,"atFrame":4}],
       "mask": "iris/jump"
@@ -376,7 +375,7 @@
     },
     {
       "id": "stand_to_lie",
-      "source": {"row":"iris/stand_to_sit","frames":[0,1,2]},
+      "source": {"row":"iris/stand_to_sit","frames":[0,3,4]},
       "frames": 3,
       "fps": 8,
       "playback": "one_shot",

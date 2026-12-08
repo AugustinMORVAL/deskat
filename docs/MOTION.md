@@ -69,7 +69,7 @@ manager about 35–40%). **Behaviour is no longer the gap. The art is.**
   Their tray items are greyed out while off. In core mode the box and knick-knacks use stand-ins:
   the cat sits behind the box, and uses `sit_swat` instead of `knock_off`.
 - **Tuning knobs:**
-  - `STRIDE` in `clips.ts`: walk 5, run 14 art px per frame. Measured on the generated rows;
+  - `STRIDE` in `clips.ts`: walk 6, run 10 art px per frame (walk at 15 fps, run at 12). Measured on the generated rows;
     re-measure after any regeneration.
   - walk and run fps in `animations.json`.
   - chase trigger in `interact.ts`: `WAVE_*`, `INTEREST_*`.
