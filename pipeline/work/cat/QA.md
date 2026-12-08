@@ -119,8 +119,8 @@
 - flags: none
 
 ## sit_swat
-- frames from sheets [1, 1, 1, 1, 1, 1] (picked by agent)
-- areas: [9861, 9409, 9702, 8444, 9157, 8975], palette: shared
+- frames from sheets [8, 8, 8, '8.5', '8.6', '8.6'] (picked by agent)
+- areas: [6060, 6180, 5385, 5845, 5665, 5665], palette: shared
 - flags: none
 
 ## stalk
