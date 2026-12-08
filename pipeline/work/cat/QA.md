@@ -99,9 +99,11 @@
 - flags: none
 
 ## run
-- frames from sheets [4, 4, 4, 4, 4, 4] (picked by agent)
-- areas: [7964, 8037, 8089, 7887, 7974, 7807], palette: shared
-- flags: none
+- frames from sheets [10, 10, 10, 10, 10, '7.5'] (picked by agent)
+- areas: [6283, 6880, 6265, 6195, 6239, 6044], palette: shared
+- flags: 
+  - frame 2: 25 px clipped by alignment (dx -13, dy 11)
+  - frame 3: 8 px clipped by alignment (dx -13, dy 11)
 
 ## scruff_dangle
 - frames from sheets [18, 18, 18, 18, 18, 18] (picked by agent)
