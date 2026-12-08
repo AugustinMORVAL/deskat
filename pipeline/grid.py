@@ -201,7 +201,7 @@ def moves_in(set_name: str) -> list[str]:
 
 
 BASES = {   # base cat per posture: None = the smoke-test cat; (move, sheet, frame) = a cell of a v2 candidate sheet
-    "sit": None,
+    "sit": ("stand_to_sit", 12, 6),   # the shared side-on sit (stand_to_sit frame 6); the style cat drew sits at ~1.25x idle
     "stand": ("idle", 8, 1),   # still, four paws down (walk c1 f3 leaked a raised paw)
     "lie": ("lie_down_to_sleep", 2, 1),
 }

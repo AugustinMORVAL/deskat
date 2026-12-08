@@ -67,11 +67,9 @@
 - flags: none
 
 ## lie_down_to_sleep
-- frames from sheets [2, 2, 2, 2, 2, 2] (picked by agent)
-- areas: [9415, 8832, 7448, 8473, 7974, 8055], palette: shared
-- flags: 
-  - frame 2 vs 3: area 8832 vs 7448
-  - frame 3 vs 2: area 7448 vs 8832
+- frames from sheets [7, 7, 7, 7, 8, 8] (picked by agent)
+- areas: [7263, 6345, 6220, 6600, 5997, 6300], palette: shared
+- flags: none
 
 ## loaf
 - frames from sheets [2, 2, 2, 2, 2, 2] (picked by agent)
