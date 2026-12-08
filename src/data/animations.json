@@ -4,9 +4,9 @@
   "animations": [
     {
       "id": "idle",
-      "source": {"row":"iris/idle","frames":[0,1,2,3,4]},
-      "frames": 5,
-      "durations": [1400,700,90,110,900],
+      "source": {"row":"iris/idle"},
+      "frames": 6,
+      "durations": [1400,600,80,80,110,900],
       "playback": "loop",
       "mirrorable": true,
       "anchor": "feet",
@@ -17,7 +17,7 @@
       "id": "walk",
       "source": {"row":"iris/walk"},
       "frames": 6,
-      "fps": 8,
+      "fps": 10,
       "playback": "loop",
       "mirrorable": true,
       "anchor": "feet",
@@ -28,12 +28,12 @@
       "id": "run",
       "source": {"row":"iris/run"},
       "frames": 6,
-      "fps": 8,
+      "fps": 12,
       "playback": "loop",
       "mirrorable": true,
       "anchor": "feet",
       "transitions": ["walk","idle","jump","pounce","startle","scruff_dangle"],
-      "transforms": [{"type":"bob","amplitudePx":2,"periodMs":375}],
+      "transforms": [{"type":"bob","amplitudePx":2,"periodMs":250}],
       "mask": "iris/run"
     },
     {
@@ -51,11 +51,11 @@
       "id": "lie_down_to_sleep",
       "source": {"row":"iris/lie_down_to_sleep"},
       "frames": 6,
-      "durations": [300,300,400,300,300,500],
+      "durations": [350,350,400,400,400,500],
       "playback": "one_shot",
       "mirrorable": true,
       "anchor": "feet",
-      "events": [{"frame":2,"name":"asleep"}],
+      "events": [{"frame":3,"name":"asleep"}],
       "transitions": ["sleep","scruff_dangle"],
       "mask": "iris/lie_down_to_sleep"
     },
@@ -67,7 +67,7 @@
       "playback": "one_shot",
       "mirrorable": true,
       "anchor": "feet",
-      "events": [{"frame":1,"name":"take_off"},{"frame":4,"name":"land"}],
+      "events": [{"frame":2,"name":"take_off"},{"frame":4,"name":"land"}],
       "transitions": ["idle","walk","run","hang","scruff_dangle"],
       "transforms": [{"type":"squash","scaleX":1.12,"scaleY":0.88,"durationMs":120,"atFrame":4}],
       "mask": "iris/jump"
@@ -80,7 +80,7 @@
       "playback": "one_shot",
       "mirrorable": true,
       "anchor": "feet",
-      "events": [{"frame":2,"name":"swat_hit"}],
+      "events": [{"frame":3,"name":"swat_hit"}],
       "transitions": ["sit","scruff_dangle"],
       "mask": "iris/sit_swat"
     },

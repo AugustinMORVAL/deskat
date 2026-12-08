@@ -3,6 +3,7 @@
 // A behavior is a scored entry in the `behaviors` registry whose `run` is a generator: a small state
 // machine over the cat API that yields Wait conditions. M3/M4 add entries with `register(...)` and
 // preempt with `brain.interrupt(...)`; the selector never needs to change.
+import { behaviorOn } from "./core";
 import type { Activity, Needs, Traits } from "./needs";
 
 /** What a behavior waits for: `until()` turns true, or `ms` elapses (whichever first). {} = next step. */
@@ -57,6 +58,7 @@ export const NOISE = 0.8; // score multiplier noise: s * (1 - NOISE/2 .. 1 + NOI
 
 export function scoreAll(list: readonly Behavior[], c: Ctx, last: string, rnd = Math.random) {
   return list
+    .filter((b) => behaviorOn(b.id)) // core mode: deferred behaviors stay registered but are never picked
     .map((b) => {
       const base = Math.max(0, b.score(c)) * (b.id !== last ? 1 : b.loop ? REPEAT_LOOP : 0);
       return { b, base, s: base * (1 - NOISE / 2 + NOISE * rnd()) };
@@ -96,7 +98,7 @@ export class Brain {
 
   /** Preempts the current behavior if `priority` >= its priority. Returns whether it started. */
   interrupt(b: Behavior, priority: number): boolean {
-    if (this.current && this.current.priority > priority) return false;
+    if (!behaviorOn(b.id) || (this.current && this.current.priority > priority)) return false;
     this.stop();
     if (priority > PRIORITY.AUTO) this.onInterrupt();
     this.last = b.id; // what just ran counts for "never twice in a row"
@@ -119,7 +121,7 @@ export class Brain {
       if (this.current !== r) continue; // the script itself interrupted/stopped
       if (step.done) {
         this.current = null;
-        this.nextTick = Math.min(this.nextTick, now + 300 + Math.random() * 600); // short breather, then choose
+        this.nextTick = Math.min(this.nextTick, now + 100 + Math.random() * 300); // short breather (0.1-0.4 s), then choose
         break;
       }
       r.until = step.value.until;

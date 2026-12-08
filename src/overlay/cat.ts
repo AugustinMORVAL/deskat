@@ -2,6 +2,7 @@
 // Implements CatApi for behaviors. Geometry: global logical px; (x, y) = feet point (cell centerX, baselineY).
 import type { CatApi, Gait, Platform, Wait } from "./brain";
 import { STRIDE, eventFrame, type Clip } from "./clips";
+import { animOn } from "./core";
 import type { Activity } from "./needs";
 import { launch } from "./platforms";
 import { Player } from "./player";
@@ -9,7 +10,7 @@ import { Player } from "./player";
 const SPEED_JITTER = 0.15; // each walk picks its cruise speed within +-15%
 const ACCEL_S: Record<Gait, number> = { walk: 0.45, run: 0.35, zoomies: 0.25 }; // seconds to cruise speed (and to brake)
 const MIN_SPEED_ART = 12; // art px/s, so braking always arrives
-const TURN_PAUSE_MS: [number, number] = [250, 550];
+const TURN_PAUSE_MS: [number, number] = [120, 250];
 const GRAVITY_ART = 2600; // art px/s^2
 const HOP_APEX_ART = 28; // apex height above the higher end of a jump
 const POSE_TIMEOUT_MS = 20_000; // a behavior never hangs on a pose that cannot be reached
@@ -42,6 +43,7 @@ export class Cat implements CatApi {
   private jump: { tx: number; ty: number; free?: boolean; hang?: boolean } | null = null;
   private air: Air | null = null;
   private landing = false;
+  private crouching = false; // holding jump frame 0 (core mode's stand-in for `stalk`), see crouch()
 
   constructor(private lib: ReadonlyMap<string, Clip>) {
     this.player = new Player(lib, "idle");
@@ -81,33 +83,45 @@ export class Cat implements CatApi {
   wait = (ms: number): Wait => ({ ms });
 
   goTo(id: string): Wait {
+    this.release();
     this.move = null;
     if (!this.air) this.player.manual = false;
     return this.player.goTo(id) ? { until: () => this.player.at(id), ms: POSE_TIMEOUT_MS } : {};
   }
 
   face(left: boolean): Wait {
+    this.release();
     if (left === this.mirrored && !this.turn) return {};
     this.turn = { ms: rand(...TURN_PAUSE_MS), left };
     return { until: () => !this.turn, ms: POSE_TIMEOUT_MS };
   }
 
   walkTo(x: number, gait: Gait = "walk"): Wait {
+    if (!animOn(gait)) gait = "run"; // core: zoomies -> run
+    this.release();
     const clip = this.lib.get(gait);
     if (!clip || !this.grounded) return {};
     const [lo, hi] = this.range;
     let target = Math.min(hi, Math.max(lo, x));
     const dir = Math.sign(target - this.x);
     if (Math.abs(target - this.x) < 1) return {};
-    // Whole gait cycles when there is room, so the walk ends on gaitFrame and hands over cleanly to idle.
+    // Starts on gaitFrames[0]; when there is room, the distance is rounded so the walk ends on either
+    // of the 2 frames closest to idle (whole cycles, or whole cycles + the offset to the 2nd one).
     const stride = STRIDE[gait]! * this.unit;
-    const cycle = stride * clip.frames.length;
-    let d = Math.max(1, Math.round(Math.abs(target - this.x) / cycle)) * cycle;
-    while (d > cycle && (this.x + dir * d < lo || this.x + dir * d > hi)) d -= cycle;
-    if (this.x + dir * d >= lo && this.x + dir * d <= hi) target = this.x + dir * d;
+    const n = clip.frames.length;
+    const cycle = stride * n;
+    const [g0, g1 = g0] = clip.gaitFrames;
+    const want = Math.abs(target - this.x);
+    let best = -1;
+    for (const off of [0, ((g1 - g0 + n) % n) * stride])
+      for (let d = off || cycle; d <= want + cycle; d += cycle) {
+        const t = this.x + dir * d;
+        if (t >= lo && t <= hi && (best < 0 || Math.abs(d - want) < Math.abs(best - want))) best = d;
+      }
+    if (best > 0) target = this.x + dir * best;
     // Cruise speed = the clip's nominal fps times its stride: the art plays at its authored pace.
     const vmax = stride * (1000 / clip.durations[0]!) * rand(1 - SPEED_JITTER, 1 + SPEED_JITTER) * this.speedFactor;
-    this.move = { target, gait, v: 0, vmax, dist: clip.gaitFrame * stride, stride };
+    this.move = { target, gait, v: 0, vmax, dist: g0 * stride, stride };
     this.jump = null;
     if (target < this.x !== this.mirrored) {
       this.player.goTo("idle"); // stop, pause, then turn around
@@ -118,6 +132,7 @@ export class Cat implements CatApi {
 
   hop(dx: number, dy = 0): Wait {
     if (!this.grounded) return {};
+    this.spring();
     const [lo, hi] = this.range;
     this.move = null;
     this.jump = { tx: Math.min(hi, Math.max(lo, this.x + dx)), ty: this.y + dy };
@@ -128,14 +143,37 @@ export class Cat implements CatApi {
   /** M4: parabolic jump to any point (another platform); `hang` catches the ledge with the paws at (tx, ty). */
   jumpTo(tx: number, ty: number, opts: { hang?: boolean; pose?: string } = {}): Wait {
     if (!this.grounded) return {};
+    this.spring();
     this.move = null;
     this.jump = { tx, ty, free: true, hang: opts.hang };
     if (!this.player.goTo(opts.pose ?? "jump")) this.jump = null;
     return { until: () => !this.jump, ms: 10_000 };
   }
 
+  /**
+   * Core stand-in for `stalk`: a crouch, holding jump frame 0 (call from idle). The next hop/jumpTo
+   * springs from it; any other command (or an interrupt) stands back up first.
+   */
+  crouch(): Wait {
+    if (!this.grounded || this.pose !== "idle" || !this.player.goTo("jump")) return {};
+    this.player.manual = true;
+    this.crouching = true;
+    return {};
+  }
+  /** Leaves a held crouch for a jump: the jump clip plays on from frame 0 to take_off. */
+  private spring() {
+    if (this.crouching) [this.crouching, this.player.manual] = [false, false];
+  }
+  /** Leaves a held crouch for anything else: back to idle (jump -> idle is a graph edge). */
+  private release() {
+    if (!this.crouching) return;
+    this.crouching = false;
+    this.player.force("idle");
+  }
+
   /** M4: re-entry from offscreen (never on screen): stops motion and physics, stands at (x, y). */
   place(x: number, y: number) {
+    this.crouching = false;
     this.move = this.turn = this.air = this.jump = null;
     this.landing = this.pinned = false;
     [this.x, this.y] = [x, y];
@@ -145,6 +183,7 @@ export class Cat implements CatApi {
   // ---------- control from main / interrupts ----------
   /** A higher-priority interrupt: drop motion and leave the current one-shot now (physics continue). */
   preempt() {
+    this.release();
     this.move = null;
     this.turn = null;
     if (!this.air) {
@@ -157,6 +196,7 @@ export class Cat implements CatApi {
   /** Platform gone: fall with gravity from the current spot, land on whatever is below. */
   fall() {
     if (this.air) return;
+    this.crouching = false;
     this.pinned = false;
     this.move = null;
     this.turn = null;
@@ -169,6 +209,7 @@ export class Cat implements CatApi {
 
   /** M3 drag: held by the scruff, the body follows the cursor (interact.ts): no motion, no physics. */
   hold(on: boolean) {
+    this.release();
     this.held = on;
     this.move = this.turn = this.air = this.jump = null;
     this.landing = false;
@@ -200,14 +241,15 @@ export class Cat implements CatApi {
       const accel = m.vmax / ACCEL_S[m.gait];
       // ease-in (bounded acceleration) and ease-out (brake so we stop exactly on target)
       m.v = Math.max(MIN_SPEED_ART * this.unit, Math.min(m.vmax, m.v + accel * s, Math.sqrt(2 * accel * rem)));
-      const step = Math.min(rem, m.v * s);
+      let step = Math.min(rem, m.v * s);
+      if (rem - step < 0.01) step = rem; // arrive exactly, so the last frame is the planned stop frame
       this.x += Math.sign(m.target - this.x) * step;
       m.dist += step;
       p.manual = true;
       p.update(dt);
       // Frame tied to distance travelled, not time: no foot sliding at any speed.
       p.setFrame(Math.floor(m.dist / m.stride + 1e-6) % p.clip.durations.length);
-      if (rem - step < 0.01) {
+      if (step === rem) {
         this.move = null;
         p.manual = false;
         p.goTo("idle");

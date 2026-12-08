@@ -7,8 +7,10 @@ import { GEN } from "../sprites";
 import type { SpritesFile } from "../types/assets";
 import type { DrawItem, HitRegion, MonitorInfo, Settings, WorldSnapshot } from "../types/ipc";
 import { fallBehavior } from "./behaviors";
+import { crouch } from "./behaviors-m3";
 import { PRIORITY, register, type Behavior, type Brain, type CatApi, type Ctx, type Script, type Wait } from "./brain";
 import type { Cat } from "./cat";
+import { CORE } from "./core";
 import { host } from "./host";
 import { NEUTRAL } from "./needs";
 import { platformUnder, reachable, type JumpTarget, type Plat } from "./platforms";
@@ -249,7 +251,7 @@ const explore: Behavior = {
     if (!ts.length) return;
     // curious cats like windows and high places; toys attract
     const j = weighted(ts, (j) => 1 + (j.p.winId !== undefined ? c.traits.curious : 0) + (pos(body.y - j.p.y) / (150 * u())) * c.traits.curious + ((toys?.list ?? []).some((t) => platOf(t)?.id === j.p.id) ? 1.5 : 0));
-    yield* jumpVia(cat, j, chance(0.25 + 0.25 * c.traits.curious));
+    yield* jumpVia(cat, j, !CORE && chance(0.25 + 0.25 * c.traits.curious)); // core: hang/climb deferred
     yield { until: () => body.grounded && body.pose !== "jump", ms: 3000 };
     if (chance(0.5)) {
       yield cat.goTo("sit"); // admire the view
@@ -344,9 +346,9 @@ const chaseYarn: Behavior = {
       if (d > 100 * u()) {
         if (d < 240 * u() && chance(0.45)) {
           yield cat.face(dir < 0);
-          yield cat.goTo("stalk");
+          yield* crouch(body);
           yield cat.wait(rand(400, 1400));
-          yield body.jumpTo(clamp(y.x - dir * 30 * u(), lo, hi), body.y, { pose: "pounce" });
+          yield body.jumpTo(clamp(y.x - dir * 30 * u(), lo, hi), body.y, { pose: CORE ? "jump" : "pounce" });
           yield { until: () => body.grounded, ms: 3000 };
           if (Math.abs(y.x - body.x) < 90 * u()) toys!.hit(y, dir, rand(60, 160), rand(40, 140)); // caught it, it squirts away
         } else yield cat.walkTo(clamp(y.x - dir * 55 * u(), lo, hi), d > 250 * u() ? "run" : "walk");
@@ -411,9 +413,10 @@ const eat: Behavior = {
     if (Math.abs(body.x - stand) > 4 * u() || b.empty || b.fade) return;
     yield cat.face(stand > b.x);
     b.busy = true;
+    const pose = CORE ? "sit" : "eat"; // core: `eat` is deferred, sits by the bowl (still visible) while hunger drops
     try {
-      yield cat.goTo("eat");
-      for (const end = performance.now() + rand(6000, 10000); performance.now() < end && body.pose === "eat"; ) {
+      yield cat.goTo(pose);
+      for (const end = performance.now() + rand(6000, 10000); performance.now() < end && body.pose === pose; ) {
         yield cat.wait(500);
         if (c.needs !== NEUTRAL) c.needs.hunger = Math.max(0, c.needs.hunger - 4);
       }
@@ -657,12 +660,12 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
       const quiet = guardWork(now);
       if (now > nextKnick) {
         nextKnick = now + rand(3, 9) * MIN;
-        if (f.knickKnacks && !quiet && KNICKS.flatMap(live).length < 2) spawnKnick();
+        if (!CORE && f.knickKnacks && !quiet && KNICKS.flatMap(live).length < 2) spawnKnick(); // core: knick-knacks deferred
       }
       if (!f.knickKnacks) for (const k of KNICKS.flatMap(live)) if (!k.knocked) k.expires = Math.min(k.expires, now);
       if (now > nextBox) {
         nextBox = now + rand(20, 45) * MIN;
-        if (!one("box") && !quiet && chance(0.5)) spawnBox();
+        if (!CORE && !one("box") && !quiet && chance(0.5)) spawnBox(); // core: the box is deferred
       }
       if (now > nextCheck) {
         nextCheck = now + 1000;
@@ -674,6 +677,7 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
     },
     /** Menu actions handled here (feed, yarn, box, summon; "knick" from the debug panel). */
     menu(a: string): boolean {
+      if (CORE && (a === "box" || a === "knick")) return true; // core: deferred, a no-op
       if (a === "feed") {
         spawnBowl();
         brain.interrupt(eat, PRIORITY.USER);

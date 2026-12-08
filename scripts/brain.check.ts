@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import animationsJson from "../src/data/animations.json";
 import { Brain, PRIORITY, behaviors, select, type Behavior, type CatApi, type Ctx } from "../src/overlay/brain";
 import "../src/overlay/behaviors";
+import { CORE } from "../src/overlay/core";
 import { findPath } from "../src/overlay/graph";
 import { NEEDS0, OFFLINE_CAP_H, OFFLINE_MAX_DELTA, drift, offline, type Activity, type Needs } from "../src/overlay/needs";
 import { Player, type PlayClip } from "../src/overlay/player";
@@ -32,12 +33,14 @@ for (let t = 0; t < 20_000 && !p.at("sleep"); t += 16) {
 }
 assert.ok(p.at("sleep"));
 assert.deepEqual(seen, ["stand_to_sit", "lie_down_to_sleep"]); // idle and sit (loops) are left at once
-p.goTo("tail_chase"); // sleep -> stretch -> idle -> tail_chase
+// sleep -> stretch -> idle -> tail_chase (core: tail_chase is off, so -> stand_to_sit -> sit -> sit_swat)
+const [to, next] = CORE ? ["sit_swat", "stand_to_sit"] : ["tail_chase", "tail_chase"];
+p.goTo(to);
 assert.equal(p.clip.id, "stretch");
 p.update(100);
 assert.equal(p.clip.id, "stretch", "one-shot must finish first");
 p.preempt();
-assert.equal(p.clip.id, "tail_chase", "preempt leaves the one-shot (idle is a loop, passed through)");
+assert.equal(p.clip.id, next, "preempt leaves the one-shot (idle is a loop, passed through)");
 
 // 3. selector: never the same non-loop behavior twice in a row
 let last = "";
@@ -60,7 +63,7 @@ for (let i = 0; i < 1000; i++) {
   picked.add(b.id);
   last = b.id;
 }
-assert.ok(picked.size >= 8, `variety: only ${[...picked].join(",")}`);
+assert.ok(picked.size >= (CORE ? 6 : 8), `variety: only ${[...picked].join(",")}`);
 
 // 4. needs stay in 0..100; offline decay is capped
 let n: Needs = { ...NEEDS0 };

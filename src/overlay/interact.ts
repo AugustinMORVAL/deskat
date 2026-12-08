@@ -199,7 +199,7 @@ export function mountInteract({ cat, brain, ctx, renderer, frame, settings, wake
   });
   cat.listeners.push((ev) => {
     // A swat that connects: a little play satisfied, sometimes a happy chirp.
-    if (ev !== "swat_hit" || cat.pose !== "bat_cursor" || !nearPaws(cat, BAT_REACH_ART)) return;
+    if (ev !== "swat_hit" || (cat.pose !== "bat_cursor" && brain.current?.b !== M3.bat) || !nearPaws(cat, BAT_REACH_ART)) return; // core: the bat swats with sit_swat
     m3.nudge("playfulness", -2);
     if (Math.random() < 0.15) play("chirp");
   });

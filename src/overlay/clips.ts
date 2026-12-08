@@ -1,19 +1,20 @@
 // animations.json + sprites.json -> playable clips with textures (fully data-driven: a new entry in
 // animations.json needs no code here).
 import { Rectangle, Texture, type TextureSource } from "pixi.js";
-import { maskBits, resolveAnim, type ResolvedAnim } from "../sprites";
+import { maskBits, resolveAnim, type ResolvedAnim } from "../anim";
 import type { AnimationsFile, SpritesFile, Transform } from "../types/assets";
 import type { PlayClip } from "./player";
 
 export interface Clip extends ResolvedAnim, PlayClip {
   textures: Texture[]; // `clip` transform already applied (trimmed frame)
   clipOffset: [number, number]; // art px the trimmed texture starts at inside the cell
-  gaitFrame: number; // for gaits: the frame whose silhouette best matches idle frame 0
+  gaitFrames: number[]; // for gaits: the 2 frames whose silhouettes best match idle frame 0 (best first)
 }
 
 // Ground distance per frame of the distance-driven gaits, in art px. Calibration knobs: raise if the
 // paws look like they slide backwards, lower if forwards (walk measured in M1).
-export const STRIDE: Record<string, number> = { walk: 5, run: 14, zoomies: 16 };
+// Measured on the original sheet rows (planted paw, rows 158-160): walk ~8, run ~14 art px/frame.
+export const STRIDE: Record<string, number> = { walk: 8, run: 14, zoomies: 16 };
 
 export function buildClips(file: AnimationsFile, sprites: SpritesFile, source: TextureSource): Map<string, Clip> {
   const lib = new Map<string, Clip>();
@@ -40,19 +41,18 @@ export function buildClips(file: AnimationsFile, sprites: SpritesFile, source: T
       events,
       textures: r.frames.map((f) => new Texture({ source, frame: trim(f) })),
       clipOffset: [cut?.side === "left" ? cut.px : 0, cut?.side === "top" ? cut.px : 0],
-      gaitFrame: 0,
+      gaitFrames: [0],
     });
   }
-  // Gait frame matching: walks/runs start and end on the frame closest to the idle pose (mask IoU),
-  // so idle <-> gait never snaps between unrelated poses.
+  // Gait frame matching: walks/runs start on the frame closest to the idle pose (mask IoU) and end on
+  // either of the 2 closest, so idle <-> gait never snaps between unrelated poses.
   const idle = lib.get("idle");
   if (idle) {
     const ref = maskBits(idle.masks[0]!);
     for (const id of Object.keys(STRIDE)) {
       const c = lib.get(id);
       if (!c) continue;
-      let bestIou = -1;
-      c.masks.forEach((m, i) => {
+      const iou = c.masks.map((m) => {
         const b = maskBits(m);
         let and = 0;
         let or = 0;
@@ -60,8 +60,9 @@ export function buildClips(file: AnimationsFile, sprites: SpritesFile, source: T
           and += ref[j]! & b[j]!;
           or += ref[j]! | b[j]!;
         }
-        if (and / or > bestIou) [c.gaitFrame, bestIou] = [i, and / or];
+        return and / or;
       });
+      c.gaitFrames = iou.map((_, i) => i).sort((a, b) => iou[b]! - iou[a]!).slice(0, 2);
     }
   }
   return lib;

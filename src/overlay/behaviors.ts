@@ -4,6 +4,7 @@ import animationsJson from "../data/animations.json";
 import { play } from "../sound";
 import type { AnimationsFile } from "../types/assets";
 import { register, type Behavior, type CatApi, type Ctx, type Wait } from "./brain";
+import { CORE } from "./core";
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const chance = (p: number) => Math.random() < p;
@@ -42,7 +43,7 @@ function* idleFidget(cat: CatApi, steps: number): Generator<Wait, void, void> {
       yield cat.goTo("sit");
       yield cat.wait(rand(2500, 7000));
     } else {
-      yield cat.goTo("loaf");
+      yield cat.goTo(CORE ? "sit" : "loaf"); // core: loaf is deferred
       yield cat.wait(rand(4000, 10000));
     }
   }
@@ -56,8 +57,8 @@ function* napScript(cat: CatApi, c: Ctx, walk: boolean): Generator<Wait, void, v
   yield cat.goTo("sleep"); // sit -> lie_down_to_sleep -> sleep
   const minutes = rand(3, 12) * (1 + 0.5 * c.traits.lazy) * (c.day < 0 ? 1.5 : 1);
   yield { until: () => c.needs.energy >= 98, ms: minutes * 60_000 };
-  if (chance(0.5)) {
-    yield cat.goTo("loaf"); // wake slowly
+  if (!CORE && chance(0.5)) {
+    yield cat.goTo("loaf"); // wake slowly (core: loaf is deferred, straight to the stretch)
     yield cat.wait(rand(2000, 6000));
   }
   yield cat.goTo("stretch");

@@ -10,6 +10,7 @@ import { initM4 } from "./behaviors-m4";
 import { Brain, PRIORITY, type Ctx } from "./brain";
 import { Cat } from "./cat";
 import { buildClips } from "./clips";
+import { coreSettings } from "./core";
 import { host, inTauri } from "./host";
 import { mountInteract } from "./interact";
 import { NEEDS0, NEUTRAL, dayActivity, drift, offline, parseNeeds, type Needs } from "./needs";
@@ -33,11 +34,12 @@ async function runPrimary() {
   // ---------- settings (first launch: roll the personality and save it) ----------
   const loaded = await host.loadSettings();
   const traitsOk = (t: unknown) => !!t && ["lazy", "curious", "clingy", "chaotic"].every((k) => typeof (t as Record<string, unknown>)[k] === "number");
-  let settings: Settings = withDefaults(loaded); // older/partial files get the missing fields
+  let userSettings: Settings = withDefaults(loaded); // older/partial files get the missing fields
   if (!loaded || !traitsOk(loaded.traits)) {
-    settings.traits = randomTraits(); // same roll as the settings window's Re-roll
-    await host.saveSettings(settings);
+    userSettings.traits = randomTraits(); // same roll as the settings window's Re-roll
+    await host.saveSettings(userSettings);
   }
+  let settings = coreSettings(userSettings); // core: primary monitor only (never written back)
 
   // ---------- assets ----------
   const sprites = await loadSprites();
@@ -179,7 +181,8 @@ async function runPrimary() {
   // Every field applies live: zoom/speed/traits/needs/features are read each step or brain tick
   // (cat.unit, cat.speedFactor, ctx.traits, ctx.needs, world.features), sound in interact.ts.
   host.on<Settings>("settings-changed", (s) => {
-    settings = withDefaults(s);
+    userSettings = withDefaults(s);
+    settings = coreSettings(userSettings);
     if (!settings.features.multiMonitor && world.monitorAt(cat.x, cat.y - 1).id !== world.primary().id) {
       brain.stop();
       place(cat.x, world.primary());
@@ -206,7 +209,7 @@ async function runPrimary() {
     place(pm.dock && pm.dock.y >= pm.frame.y + pm.frame.h / 2 ? pm.dock.x + pm.dock.w / 2 : pm.frame.x + pm.frame.w / 2, pm);
     cat.place(cat.x, cat.y);
     cat.mirrored = Math.random() < 0.5;
-    void host.saveSettings({ ...settings, traits: randomTraits() }); // broadcasts settings-changed (overlay + settings window)
+    void host.saveSettings({ ...userSettings, traits: randomTraits() }); // broadcasts settings-changed (overlay + settings window)
     void save();
     wake();
   });

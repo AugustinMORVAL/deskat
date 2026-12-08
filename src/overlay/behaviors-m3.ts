@@ -7,6 +7,7 @@ import type { Settings } from "../types/ipc";
 import { napNow } from "./behaviors";
 import { register, type Behavior, type CatApi, type Ctx, type Script } from "./brain";
 import type { Cat } from "./cat";
+import { CORE } from "./core";
 import { laser } from "./laser";
 import type { Needs } from "./needs";
 import { typing } from "./typing";
@@ -68,7 +69,14 @@ function inPounceRange(cat: Cat, c: { x: number; y: number }) {
 /** Pounce (jump physics: take_off/land events) toward x, at most `maxArt` away, landing on this platform. */
 function pounce(b: Cat, x: number, maxArt: number) {
   const [lo, hi] = b.range;
-  return b.jumpTo(clamp(clamp(x, b.x - maxArt * b.unit, b.x + maxArt * b.unit), lo, hi), b.y, { pose: "pounce" });
+  return b.jumpTo(clamp(clamp(x, b.x - maxArt * b.unit, b.x + maxArt * b.unit), lo, hi), b.y, { pose: CORE ? "jump" : "pounce" });
+}
+
+/** Crouches before a pounce: the stalk row, or in core mode a held jump frame 0 (from idle). */
+export function* crouch(b: Cat): Script {
+  if (!CORE) return yield b.goTo("stalk");
+  yield b.goTo("idle");
+  yield b.crouch();
 }
 
 /** Settles in `rest` (a loop pose, so face() can run), then turns toward x if needed. */
@@ -84,6 +92,20 @@ function* turnTo(b: Cat, x: number, rest = "sit"): Script {
 function* track(b: Cat, ms: number, stop: () => boolean = () => false, fixed?: number): Script {
   yield b.goTo("sit");
   if (b.pose !== "sit") return;
+  if (CORE) {
+    // head_track is deferred: sits looking straight ahead, turns round if the cursor stays behind.
+    let behind = 0;
+    for (const end = now() + ms; now() < end && !stop(); yield { ms: 100 }) {
+      const c = world.cursor;
+      if (!c || Math.abs(c.x - b.x) < 40 * b.unit || c.x < b.x === b.mirrored) behind = 0;
+      else if (!behind) behind = now();
+      else if (now() - behind > 1200) {
+        yield b.face(!b.mirrored);
+        behind = 0;
+      }
+    }
+    return;
+  }
   const p = b.player;
   const enter = () => {
     p.goTo("head_track");
@@ -121,8 +143,8 @@ function* stalkPounce(b: Cat): Script {
   if (!c) return;
   yield* turnTo(b, c.x, "idle");
   const gap = Math.abs(c.x - b.x) / b.unit;
-  if (gap > POUNCE_MAX_ART) yield b.walkTo(c.x + Math.sign(b.x - c.x) * (POUNCE_MAX_ART - 30) * b.unit);
-  yield b.goTo("stalk");
+  if (gap > POUNCE_MAX_ART) yield b.walkTo(c.x + Math.sign(b.x - c.x) * (POUNCE_MAX_ART - 30) * b.unit, gap > 300 ? "run" : "walk");
+  yield* crouch(b);
   const from = { ...c };
   const ms = rand(900, 1800);
   m3.wiggleUntil = now() + ms;
@@ -187,7 +209,7 @@ export const M3 = {
       const b = body(cat);
       m3.nudge("affection", -6);
       if (chance(0.3)) play("hiss");
-      yield b.goTo("annoyed");
+      yield b.goTo(CORE ? "startle" : "annoyed"); // core: annoyed is deferred
       const c = world.cursor;
       const away = c ? Math.sign(b.x - c.x) || 1 : b.mirrored ? 1 : -1;
       yield b.walkTo(b.x + away * rand(150, 260) * b.unit);
@@ -206,13 +228,13 @@ export const M3 = {
       const p = b.player;
       startLoop("purr");
       try {
-        const lying = ["sleep", "lie_down_to_sleep", "loaf", "belly_up"].includes(b.pose);
+        const lying = !CORE && ["sleep", "lie_down_to_sleep", "loaf", "belly_up"].includes(b.pose); // core: loaf/belly_up deferred, always sits up to purr
         yield b.goTo(lying ? "loaf" : "purr"); // purr: eyes close in a slow blink (in the art)
         const t0 = now();
         let belly = 0; // when the belly went up
         while (m3.petting()) {
           m3.nudge("affection", 0.5); // ~ +1.2/s while stroked
-          if (!belly && now() - t0 > 2500 && (b.pose === "purr" || b.pose === "loaf") && chance(0.05 + 0.1 * n01(c.needs.affection))) {
+          if (!CORE && !belly && now() - t0 > 2500 && (b.pose === "purr" || b.pose === "loaf") && chance(0.05 + 0.1 * n01(c.needs.affection))) {
             p.goTo("belly_up");
             yield { until: () => p.clip.id === "belly_up" && p.frame >= 2, ms: 3000 };
             if (p.clip.id === "belly_up") {
@@ -257,7 +279,7 @@ export const M3 = {
       yield { until: () => b.grounded && b.pose !== "jump" }; // falls, twists, lands
       yield b.wait(rand(300, 700));
       const r = Math.random();
-      if (r < 0.2 + 0.3 * c.traits.chaotic - 0.2 * n01(c.needs.affection)) yield b.goTo("annoyed");
+      if (r < 0.2 + 0.3 * c.traits.chaotic - 0.2 * n01(c.needs.affection)) yield b.goTo(CORE ? "startle" : "annoyed");
       else if (r < 0.7) {
         yield b.goTo("groom"); // restores its dignity
         yield b.wait(rand(1500, 3500));
@@ -275,8 +297,14 @@ export const M3 = {
       const c = world.cursor;
       if (!c) return;
       yield* turnTo(b, c.x);
-      yield b.goTo("bat_cursor");
-      yield { until: () => !nearPaws(b, BAT_REACH_ART * 1.5), ms: rand(1500, 3000) };
+      if (CORE) {
+        // bat_cursor is deferred: a few sit_swats while the cursor stays near the paws
+        for (let i = 0; i < 3 && (i === 0 || nearPaws(b, BAT_REACH_ART * 1.5)); i++) yield b.goTo("sit_swat");
+        yield b.goTo("sit");
+      } else {
+        yield b.goTo("bat_cursor");
+        yield { until: () => !nearPaws(b, BAT_REACH_ART * 1.5), ms: rand(1500, 3000) };
+      }
       yield* track(b, rand(1500, 3000), () => !world.cursor || now() - world.cursor.t > 3000);
     },
   } satisfies Behavior,
@@ -325,7 +353,7 @@ export const M3 = {
         } else if (dy > POUNCE_DY[0] - 30 && dy < 60) {
           if (chance(0.35)) {
             yield* turnTo(b, d.x, "idle");
-            yield b.goTo("stalk");
+            yield* crouch(b);
             const ms = rand(300, 700);
             m3.wiggleUntil = now() + ms;
             yield { ms };
@@ -349,7 +377,7 @@ export const M3 = {
     *run(cat, c) {
       m3.nudge("energy", -35);
       m3.nudge("playfulness", -40);
-      yield cat.goTo("loaf");
+      yield cat.goTo(CORE ? "sit" : "loaf"); // core: loaf is deferred
       yield cat.wait(rand(3000, 6000));
       if (c.needs.energy < 60 || chance(0.6)) yield* napNow.run(cat, c);
     },

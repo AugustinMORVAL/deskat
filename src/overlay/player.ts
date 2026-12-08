@@ -1,5 +1,6 @@
 // Animation player: plays animations.json clips (durations, loop/one_shot, frame events) and routes
 // every pose change through the transition graph, finishing one-shots unless preempted.
+import { animOn } from "./core";
 import { findPath } from "./graph";
 import type { AnimationDef } from "../types/assets";
 
@@ -36,16 +37,18 @@ export class Player<C extends PlayClip = PlayClip> {
     return this.queue.length === 0 && (this.clip.loop || this.done);
   }
 
-  /** Routes to `id` by the shortest path; replays a finished one-shot. False if unreachable. */
+  /** Routes to `id` by the shortest path through allowed animations (core.ts); replays a finished one-shot. False if unreachable. */
   goTo(id: string): boolean {
     if (id === this.clip.id) {
       this.queue = [];
       if (!this.clip.loop && (this.done || this.preempted)) this.start(this.clip);
       return true;
     }
-    const path = findPath((c) => this.lib.get(c)?.def.transitions, this.clip.id, id);
+    // Core mode: never route to or through an animation that is off.
+    const from = this.clip.id;
+    const path = animOn(id) ? findPath((c) => (c === from || animOn(c) ? this.lib.get(c)?.def.transitions : undefined), from, id) : null;
     if (!path) {
-      console.warn(`no transition path ${this.clip.id} -> ${id}`);
+      console.warn(`no transition path ${from} -> ${id}`);
       return false;
     }
     this.queue = path.slice(1);

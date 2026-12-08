@@ -30,6 +30,7 @@ const warnings: string[] = [];
 const readJson = (p: string) => JSON.parse(readFileSync(p, "utf8"));
 const readPng = (p: string) => PNG.sync.read(readFileSync(p));
 const fmt = (v: number) => (v > 0 ? "+" : "") + (Number.isInteger(v) ? v : v.toFixed(1));
+function pad(s: unknown, n: number) { return String(s).padEnd(n); }
 const alphaAt = (png: PNG, x: number, y: number) => png.data[(y * png.width + x) * 4 + 3];
 
 interface FrameStats {
@@ -151,6 +152,58 @@ rowIds.forEach((id, rowIndex) => {
   });
 });
 
+// ---------- proportions (docs/FLUIDITY.md, "the cat keeps its proportions") ----------
+// Scale cue = silhouette area vs idle frame areas (median), checked against a band per pose family:
+// standing/sitting/lying ±15% (≈ ±8% linear), airborne/stretched ±25%. Eye-based cues (iris blob size or
+// height) were tried and rejected: at ~9 px per iris they read the original sheet's own rows 20-40% off.
+// Cropped-by-design rows are exempt (ponytail: id list; add an AnimationDef field if more appear).
+const CROPPED = new Set(["peek", "sit_in_box"]);
+const STRETCHED = new Set(["run", "jump", "pounce", "zoomies", "stretch", "startle", "tail_chase", "belly_up", "hang", "climb", "scruff_dangle"]);
+const areaBand = (id: string) => (STRETCHED.has(id) ? 0.25 : 0.15);
+const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); return s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
+const areaOf = (f: FrameSprite) => Buffer.from(f.mask, "base64").reduce((t, b) => { for (; b; b &= b - 1) t++; return t; }, 0);
+const propLines: string[] = [];
+if (rows.idle) {
+  const idleArea = median(rows.idle.frames.map(areaOf));
+  propLines.push(`${pad("row", 20)}${pad("area/idle", 13)}${pad("median", 8)}${pad("scale", 7)}${pad("band", 6)}`);
+  for (const id of rowIds) {
+    if (!rows[id] || id === "idle") continue;
+    const areas = rows[id].frames.map((f) => areaOf(f) / idleArea), med = median(areas), band = areaBand(id);
+    let verdict = "";
+    if (CROPPED.has(id)) verdict = "exempt (cropped)";
+    else if (Math.abs(med - 1) > band) {
+      verdict = "DRIFT";
+      warnings.push(`${id}: drawn at ~${Math.round(Math.sqrt(med) * 100)}% of idle's scale (area ${med.toFixed(2)}x idle, band ±${band * 100}%); see proportions.png`);
+    }
+    propLines.push(`${pad(id, 20)}${pad(`${Math.min(...areas).toFixed(2)}..${Math.max(...areas).toFixed(2)}`, 13)}${pad(med.toFixed(2), 8)}${pad(Math.sqrt(med).toFixed(2), 7)}${pad(`±${band * 100}%`, 6)}${verdict}`);
+  }
+}
+
+// Onion skin: every row's frame 0 at 50% over idle frame 0 (idle drawn as a pale grey silhouette, feet aligned:
+// bbox bottoms on idle's), 7 per line in atlas order.
+function onionSkin(): PNG {
+  const cols = 7, ids = rowIds.filter((id) => rows[id]);
+  const out = new PNG({ width: cols * FW, height: Math.ceil(ids.length / cols) * FH });
+  out.data.fill(255);
+  const idleRow = rowIds.indexOf("idle"), idleBottom = rows.idle.frames[0].bbox?.[3] ?? FH;
+  const blend = (sx: number, sy: number, dx: number, dy: number, k: number) => {
+    const si = (sy * atlas.width + sx) * 4, di = (dy * out.width + dx) * 4;
+    if (atlas.data[si + 3] < 128) return;
+    const [r, g, b] = atlas.data.subarray(si, si + 3), grey = 140 + (0.3 * r + 0.59 * g + 0.11 * b) * 0.45;
+    for (let c = 0; c < 3; c++) out.data[di + c] = k < 1 ? Math.round(atlas.data[si + c] * k + out.data[di + c] * (1 - k)) : grey;
+  };
+  ids.forEach((id, n) => {
+    const ox = (n % cols) * FW, oy = Math.floor(n / cols) * FH, r = rowIds.indexOf(id);
+    const shift = idleBottom - (rows[id].frames[0].bbox?.[3] ?? idleBottom);
+    for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) blend(x, idleRow * FH + y, ox + x, oy + y, 1);
+    for (let y = 0; y < FH; y++) {
+      const ty = y + shift;
+      if (ty >= 0 && ty < FH) for (let x = 0; x < FW; x++) blend(x, r * FH + y, ox + x, oy + ty, 0.5);
+    }
+  });
+  return out;
+}
+
 // ---------- objects & effects (horizontal strips) ----------
 const sheetStats: Record<string, FrameStats[]> = {};
 function buildSheets(dir: string, outDir: string, outRel: string): Record<string, SheetSprites> {
@@ -182,6 +235,7 @@ const objects = buildSheets(join(ASSETS, "objects"), "objects", "objects");
 const effects = buildSheets(join(ASSETS, "effects"), "effects", "effects");
 
 writeFileSync(join(OUT, "iris_atlas.png"), PNG.sync.write(atlas));
+if (rows.idle) writeFileSync(join(OUT, "proportions.png"), PNG.sync.write(onionSkin()));
 const sprites: SpritesFile = {
   version: 1,
   characters: { iris: { image: "iris_atlas.png", frameWidth: FW, frameHeight: FH, baselineY, centerX, rows } },
@@ -240,7 +294,6 @@ else {
 }
 
 // ---------- report ----------
-const pad = (s: unknown, n: number) => String(s).padEnd(n);
 const lines: string[] = [];
 lines.push(`deskat asset report  (${rowIds.length} rows, ${rowIds.length * FRAMES_PER_ROW} frames)`);
 lines.push(`tolerances: baseline ±${TOL_BASELINE}px, centre of mass x ±${TOL_CENTER_X}px, top ±${TOL_TOP}px of row median, bottom_edge ≤${TOL_BOTTOM}px, center anchor ±${TOL_CELL_CENTER}px, loop bbox shift >${TOL_BBOX_JUMP}px (incl. last→first)`);
@@ -256,6 +309,7 @@ for (const id of rowIds) {
 lines.push("");
 for (const [id, st] of Object.entries(sheetStats)) lines.push(`${pad(id, 20)}${pad("sheet", 12)}${pad(st.length, 8)}${pad("", 26)}${pad(st.reduce((t, s) => t + s.semi, 0), 10)}${st.reduce((t, s) => t + s.holes, 0)}`);
 lines.push("");
+if (propLines.length) lines.push(`proportions vs idle (silhouette area; scale = sqrt(area); band ±15% standing/sitting/lying, ±25% airborne/stretched; onion skin: proportions.png):`, ...propLines.map((l) => "  " + l), "");
 lines.push(`alignment-flagged frames (${flagged.length}):`);
 lines.push(...(flagged.length ? flagged.map((l) => "  " + l) : ["  none"]));
 lines.push("", "holes per frame (transparent px enclosed by opaque px; small ones are usually gaps between legs/tail):");
