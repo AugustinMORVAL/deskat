@@ -51,8 +51,8 @@
 - flags: none
 
 ## jump
-- frames from sheets [10, 10, 10, 10, 10, 10] (picked by agent)
-- areas: [5174, 5466, 5207, 4643, 5315, 5758], palette: shared
+- frames from sheets [16, '16.3', '16.2', 16, 16, 16] (picked by agent)
+- areas: [5732, 5611, 6172, 5429, 6238, 6791], palette: shared
 - flags: none
 
 ## knead
