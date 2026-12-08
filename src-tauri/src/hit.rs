@@ -99,11 +99,6 @@ impl Regions {
             x > m.x - r && x < m.x + w + r && y > m.y - r && y < m.y + h + r
         })
     }
-
-    /// Centre of region `id`'s cell box (perf harness).
-    pub fn centre(&self, id: &str) -> Option<(f64, f64)> {
-        self.0.get(id).map(|m| (m.x + m.w as f64 * m.scale / 2.0, m.y + m.h as f64 * m.scale / 2.0))
-    }
 }
 
 #[cfg(test)]

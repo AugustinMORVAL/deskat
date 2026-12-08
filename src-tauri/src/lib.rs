@@ -13,7 +13,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use hit::{HitRegion, Regions};
-use platform::{Monitor, Native, PermissionKind, PermissionState, PlatformAdapter, Rect, WindowInfo};
+use platform::{Monitor, Native, PlatformAdapter, Rect};
 
 const CAPTURE_MAX: Duration = Duration::from_secs(10 * 60);
 
@@ -37,10 +37,8 @@ struct Backend {
     monitors: Mutex<Vec<Monitor>>,
     overlays: Mutex<Vec<Overlay>>,
     hit: Mutex<Hit>,
+    /// Tray "Hide cat": overlays hidden, poller idle.
     paused: AtomicBool,
-    quit_ready: AtomicBool,
-    /// Re-send "world" on the next tick even if unchanged (new primary overlay, unpause).
-    world_dirty: AtomicBool,
     /// Re-send "cursor" once at this time even if unchanged: a new primary overlay must learn where
     /// a resting cursor is (2 s after `overlay_info`, once its listeners are up).
     cursor_resend: Mutex<Option<Instant>>,
@@ -96,15 +94,7 @@ fn make_panel(win: &WebviewWindow, show: bool) -> tauri::Result<()> {
 }
 
 fn create_overlay(app: &AppHandle, m: &Monitor, show: bool) -> tauri::Result<WebviewWindow> {
-    // Perf harness: DESKAT_PERF=sleep|walk pins the cat (read by main.ts), =blank loads an empty
-    // page (the WKWebView floor). Diagnostic only; unset in normal use.
-    let url = match std::env::var("DESKAT_PERF") {
-        Ok(v) if v == "blank" => WebviewUrl::App("perf-blank.html".into()),
-        Ok(v) if v.starts_with("page:") => WebviewUrl::App(v[5..].into()), // TEMP-PERF
-        Ok(v) => WebviewUrl::App(format!("index.html?perf={v}").into()),
-        Err(_) => WebviewUrl::App("index.html".into()),
-    };
-    let win = WebviewWindowBuilder::new(app, overlay_label(&m.id), url)
+    let win = WebviewWindowBuilder::new(app, overlay_label(&m.id), WebviewUrl::App("index.html".into()))
         .title("desKat")
         .position(m.frame.x, m.frame.y)
         .inner_size(m.frame.w, m.frame.h)
@@ -159,10 +149,10 @@ fn show_overlays(app: &AppHandle, show: bool) {
     }
 }
 
-/// Main thread only. Re-reads the screens; creates/destroys/repositions overlays and emits
-/// "monitors-changed" when anything differs.
+/// Main thread only. Re-reads the screens; creates/destroys/repositions the overlay (primary
+/// screen only, the cat lives there) and emits "monitors-changed" when anything differs.
 fn refresh_monitors(app: &AppHandle) {
-    let mons = Native.monitors();
+    let mons: Vec<Monitor> = Native.monitors().into_iter().filter(|m| m.primary).collect();
     let st = app.state::<Backend>();
     if mons.is_empty() || *st.monitors.lock().unwrap() == mons {
         return;
@@ -201,7 +191,6 @@ fn refresh_monitors(app: &AppHandle) {
         }
     }
     *st.monitors.lock().unwrap() = mons.clone();
-    st.world_dirty.store(true, Relaxed);
     let _ = app.emit("monitors-changed", mons);
 }
 
@@ -211,13 +200,12 @@ struct CursorPos {
     y: f64,
 }
 
-/// "cursor" goes out at the full 60 Hz within this many art px of a hit region (cat, toys; > the
-/// overlay's TRACK_ART * 1.3 head-tracking range, so tracking/batting/stalking see every move at
-/// any zoom), at least CURSOR_NEAR_MIN points, or while capture is on (drag, laser)...
+/// "cursor" goes out at the full 60 Hz within this many art px of the cat (> its 900 art px
+/// curiosity range is not needed: far waves still add up at 4 Hz), at least CURSOR_NEAR_MIN
+/// points, or while capture is on (drag)...
 const CURSOR_NEAR_ART: f64 = 700.0;
 const CURSOR_NEAR_MIN: f64 = 450.0;
-/// ...and on every Nth poll (~4 Hz) elsewhere: enough for the brain (1-2 s ticks), the "cursor is
-/// around / idle" timers and a far head turn, at 1/15 of the IPC cost (each emit is a script
+/// ...and on every Nth poll (~4 Hz) elsewhere, at 1/15 of the IPC cost (each emit is a script
 /// evaluation in the webview, ~2 ms of CPU across the processes).
 const CURSOR_FAR_EVERY: u32 = 15;
 
@@ -232,9 +220,6 @@ fn spawn_poller(app: AppHandle) {
             let st = app.state::<Backend>();
             let mut last = (f64::NAN, f64::NAN);
             let mut tick: u32 = 0;
-            // Perf harness: DESKAT_PERF_CURSOR=far|near replaces the real cursor with one circling far
-            // from / around the cat, to measure the cost of cursor traffic without touching the mouse.
-            let synthetic = std::env::var("DESKAT_PERF_CURSOR").ok();
             loop {
                 std::thread::sleep(Duration::from_millis(16));
                 tick = tick.wrapping_add(1);
@@ -245,7 +230,7 @@ fn spawn_poller(app: AppHandle) {
                 if st.paused.load(Relaxed) {
                     continue;
                 }
-                let (cx, cy) = synthetic.as_deref().map_or_else(|| p.cursor_position(), |mode| fake_cursor(&st, mode, tick));
+                let (cx, cy) = p.cursor_position();
                 {
                     let mut r = st.cursor_resend.lock().unwrap();
                     if r.is_some_and(|t| Instant::now() >= t) {
@@ -281,75 +266,6 @@ fn spawn_poller(app: AppHandle) {
         .expect("spawn poller");
 }
 
-/// Perf harness cursor (DESKAT_PERF_CURSOR): "near" = a 150 pt circle around the cat, "far" = a
-/// 300 pt circle around the primary screen's centre, anything else = parked there (ignores the
-/// real mouse, so a measurement is not skewed by whoever is using the machine).
-fn fake_cursor(st: &Backend, mode: &str, tick: u32) -> (f64, f64) {
-    let a = if mode == "near" || mode == "far" { f64::from(tick) * 0.05 } else { 0.0 };
-    let (cx, cy, r) = match (mode == "near", st.hit.lock().unwrap().regions.centre("cat")) {
-        (true, Some((x, y))) => (x, y, 150.0),
-        _ => st.monitors.lock().unwrap().iter().find(|m| m.primary).map_or((500.0, 400.0, 300.0), |m| (m.frame.x + m.frame.w / 2.0, m.frame.y + m.frame.h / 3.0, 300.0)),
-    };
-    (cx + r * a.cos(), cy + r * a.sin())
-}
-
-// ---------- world + input activity ----------
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WorldSnapshot {
-    windows: Vec<WindowInfo>,
-    windows_permission: PermissionState,
-    full_screen_monitors: Vec<String>,
-    meeting: bool,
-}
-
-/// ~4 Hz world refresh off the main thread ("world" only when changed), 1 Hz camera/mic and
-/// "input-activity".
-fn spawn_world(app: AppHandle) {
-    std::thread::Builder::new()
-        .name("deskat-world".into())
-        .spawn(move || {
-            let p = Native;
-            let st = app.state::<Backend>();
-            let mut last: Option<WorldSnapshot> = None;
-            let mut meeting = false;
-            let mut tick: u32 = 0;
-            loop {
-                std::thread::sleep(Duration::from_millis(250));
-                let second = tick.is_multiple_of(4);
-                tick = tick.wrapping_add(1);
-                let paused = st.paused.load(Relaxed);
-                if second {
-                    let activity = p.input_activity(); // also resets the counters
-                    if let (Some(a), false) = (activity, paused) {
-                        emit_primary(&app, "input-activity", a);
-                    }
-                }
-                if paused {
-                    continue;
-                }
-                if second {
-                    meeting = p.camera_or_mic_in_use();
-                }
-                let monitors = st.monitors.lock().unwrap().clone();
-                // The window list needs no permission for bounds/owner (see macos.rs), so
-                // "granted" means "the OS gave us the list".
-                let (mut windows, windows_permission) = match p.list_windows() {
-                    Some(w) => (w, PermissionState::Granted),
-                    None => (Vec::new(), PermissionState::Denied),
-                };
-                let full_screen_monitors = platform::mark_full_screen(&mut windows, &monitors);
-                let snap = WorldSnapshot { windows, windows_permission, full_screen_monitors, meeting };
-                if st.world_dirty.swap(false, Relaxed) || last.as_ref() != Some(&snap) {
-                    emit_primary(&app, "world", &snap);
-                    last = Some(snap);
-                }
-            }
-        })
-        .expect("spawn world");
-}
-
 // ---------- commands ----------
 
 #[derive(Serialize)]
@@ -367,7 +283,6 @@ fn overlay_info(window: WebviewWindow, st: tauri::State<Backend>) -> Result<Over
         .cloned()
         .ok_or_else(|| format!("{} is not an overlay window", window.label()))?;
     if monitor.primary {
-        st.world_dirty.store(true, Relaxed); // its listeners are up now: send the world again
         *st.cursor_resend.lock().unwrap() = Some(Instant::now() + Duration::from_secs(2));
     }
     Ok(OverlayInfo { monitor, monitors })
@@ -383,29 +298,6 @@ fn set_capture(st: tauri::State<Backend>, on: bool) {
     st.hit.lock().unwrap().capture_until = on.then(|| Instant::now() + CAPTURE_MAX);
 }
 
-#[tauri::command]
-fn permissions() -> std::collections::HashMap<PermissionKind, PermissionState> {
-    [PermissionKind::ScreenRecording, PermissionKind::Accessibility, PermissionKind::InputMonitoring]
-        .into_iter()
-        .map(|k| (k, Native.permission_status(k)))
-        .collect()
-}
-
-#[tauri::command]
-fn request_permission(kind: PermissionKind) -> PermissionState {
-    Native.request_permission(kind)
-}
-
-#[tauri::command]
-fn open_permission_settings(kind: PermissionKind) {
-    Native.open_permission_settings(kind);
-}
-
-#[tauri::command]
-fn ready_to_quit(st: tauri::State<Backend>) {
-    st.quit_ready.store(true, Relaxed);
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -418,16 +310,7 @@ pub fn run() {
             overlay_info,
             set_hit_regions,
             set_capture,
-            permissions,
-            request_permission,
-            open_permission_settings,
-            ready_to_quit,
-            tray::set_menu_state,
-            store::load_state,
-            store::save_state,
             store::load_settings,
-            store::save_settings,
-            store::reset_state,
         ])
         .setup(|app| {
             // §2 rule 2: no Dock icon, no Cmd-Tab entry.
@@ -440,8 +323,7 @@ pub fn run() {
                 return Err("no monitor found".into());
             }
             tray::build(&handle)?;
-            spawn_poller(handle.clone());
-            spawn_world(handle);
+            spawn_poller(handle);
 
             // Dev only: the M0 animation viewer as a normal window.
             #[cfg(debug_assertions)]

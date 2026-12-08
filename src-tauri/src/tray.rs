@@ -1,20 +1,23 @@
-//! Menu bar icon (PLAN.md §8.1). Every click emits "menu" (MenuAction) to the primary overlay;
-//! Rust itself also handles pause, settings and quit.
+//! Menu bar icon, same menu as manager-v1: the cat's actions ("menu" event to the overlay), then
+//! chase / size / hide / start at login / quit, handled here. Rust owns settings.json.
 
+use std::sync::Mutex;
 use std::sync::atomic::Ordering::Relaxed;
-use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{ActivationPolicy, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::{Backend, emit_primary, show_overlays};
 
-struct Checks {
-    laser: CheckMenuItem<tauri::Wry>,
-    pause: CheckMenuItem<tauri::Wry>,
-    toys: [MenuItem<tauri::Wry>; 3], // feed, yarn, box
+const SIZES: [(&str, &str); 3] = [("small", "Small"), ("medium", "Medium"), ("large", "Large")];
+
+struct Tray {
+    settings: Mutex<Value>,
+    sizes: Vec<CheckMenuItem<tauri::Wry>>,
 }
 
 /// 18x18 cat head, drawn at 2x for Retina. Template image: only alpha matters.
@@ -57,29 +60,30 @@ fn icon() -> Image<'static> {
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
+    let saved = crate::store::load_settings(app.clone()).ok().flatten().unwrap_or_else(|| json!({}));
+    let size = saved.get("size").and_then(Value::as_str).unwrap_or("small").to_string();
+    let chase_on = saved.get("chase").and_then(Value::as_bool).unwrap_or(true);
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let laser = CheckMenuItem::with_id(app, "laser", "Laser pointer", true, false, None::<&str>)?;
-    let pause = CheckMenuItem::with_id(app, "pause", "Pause", true, false, None::<&str>)?;
-    let toys = [item("feed", "Feed")?, item("yarn", "Throw yarn ball")?, item("box", "Bring box")?];
+    let check = |id: &str, text: &str, on: bool| CheckMenuItem::with_id(app, id, text, true, on, None::<&str>);
+    let sizes = SIZES.iter().map(|(id, name)| check(&format!("size-{id}"), name, *id == size)).collect::<tauri::Result<Vec<_>>>()?;
+    let size_menu = Submenu::with_items(app, "Size", true, &sizes.iter().map(|s| s as &dyn tauri::menu::IsMenuItem<_>).collect::<Vec<_>>())?;
+    let login = app.autolaunch().is_enabled().unwrap_or(false);
     let menu = Menu::with_items(
         app,
         &[
-            &toys[0],
-            &toys[1],
-            &toys[2],
-            &laser,
-            &item("summon", "Summon cat")?,
-            &item("nap", "Nap now")?,
+            &item("come", "Come here!")?,
+            &item("nap", "Take a nap")?,
+            &item("wake", "Wake up")?,
             &PredefinedMenuItem::separator(app)?,
-            &pause,
-            &item("settings", "Settings…")?,
+            &check("chase", "Chase my mouse", chase_on)?,
+            &size_menu,
+            &check("hide", "Hide cat", false)?,
+            &check("login", "Start at login", login)?,
             &PredefinedMenuItem::separator(app)?,
             &item("quit", "Quit desKat")?,
         ],
     )?;
-    app.manage(Checks { laser, pause, toys });
-    let saved = crate::store::load_settings(app.clone()).ok().flatten().unwrap_or_default();
-    apply_addons(app, &saved);
+    app.manage(Tray { settings: Mutex::new(json!({ "size": size, "chase": chase_on })), sizes });
     TrayIconBuilder::with_id("deskat")
         .icon_templated(icon())
         .tooltip("desKat")
@@ -92,88 +96,41 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 
 fn on_menu(app: &AppHandle, ev: MenuEvent) {
     let id = ev.id().as_ref();
-    emit_primary(app, "menu", id);
+    let tray = app.state::<Tray>();
+    let set = |key: &str, v: Value| {
+        let mut s = tray.settings.lock().unwrap();
+        s[key] = v;
+        if let Err(e) = crate::store::save_settings(app, &s) {
+            eprintln!("deskat: settings: {e}");
+        }
+    };
     match id {
-        "pause" => set_paused(app, !app.state::<Backend>().paused.load(Relaxed)),
-        "laser" => {
-            // The frontend owns laser mode and confirms via set_menu_state; undo AppKit's toggle.
-            let c = &app.state::<Checks>().laser;
-            let _ = c.set_checked(!c.is_checked().unwrap_or(false));
+        "come" | "nap" | "wake" => emit_primary(app, "menu", id),
+        "chase" => {
+            let on = !tray.settings.lock().unwrap()["chase"].as_bool().unwrap_or(true);
+            set("chase", json!(on));
         }
-        "settings" => open_settings(app),
-        "quit" => {
-            let app = app.clone();
-            std::thread::spawn(move || {
-                let st = app.state::<Backend>();
-                let deadline = Instant::now() + Duration::from_millis(500);
-                while !st.quit_ready.load(Relaxed) && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(10));
+        "hide" => {
+            let st = app.state::<Backend>();
+            let hidden = !st.paused.load(Relaxed);
+            st.paused.store(hidden, Relaxed);
+            show_overlays(app, !hidden);
+        }
+        "login" => {
+            let auto = app.autolaunch();
+            let r = if auto.is_enabled().unwrap_or(false) { auto.disable() } else { auto.enable() };
+            if let Err(e) = r {
+                eprintln!("deskat: start at login: {e}");
+            }
+        }
+        "quit" => app.exit(0),
+        _ => {
+            if let Some(size) = id.strip_prefix("size-") {
+                for (item, (sid, _)) in tray.sizes.iter().zip(SIZES) {
+                    let _ = item.set_checked(sid == size); // radio: undo AppKit's toggle on the others
                 }
-                app.exit(0);
-            });
-        }
-        _ => {}
-    }
-}
-
-/// Hides/shows every overlay. Idempotent.
-fn set_paused(app: &AppHandle, paused: bool) {
-    let st = app.state::<Backend>();
-    let _ = app.state::<Checks>().pause.set_checked(paused);
-    if st.paused.swap(paused, Relaxed) == paused {
-        return;
-    }
-    show_overlays(app, !paused);
-    if !paused {
-        st.world_dirty.store(true, Relaxed);
-    }
-}
-
-/// Check marks; `paused` is also applied (hide/show) so Rust and the frontend never disagree.
-#[tauri::command]
-pub fn set_menu_state(app: AppHandle, laser: bool, paused: bool) {
-    let _ = app.state::<Checks>().laser.set_checked(laser);
-    set_paused(&app, paused);
-}
-
-/// Add-ons (Settings.addons, off by default): their menu items are greyed out while off.
-pub fn apply_addons(app: &AppHandle, settings: &serde_json::Value) {
-    let on = |k: &str| settings.pointer(&format!("/addons/{k}")).and_then(serde_json::Value::as_bool).unwrap_or(false);
-    let c = app.state::<Checks>();
-    for t in &c.toys {
-        let _ = t.set_enabled(on("toys"));
-    }
-    let _ = c.laser.set_enabled(on("laser"));
-}
-
-/// Opens or focuses the settings window. While it is open the app is a Regular app (Dock icon)
-/// so it can take keyboard focus; back to Accessory when it closes.
-fn open_settings(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("settings") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-        return;
-    }
-    let _ = app.set_activation_policy(ActivationPolicy::Regular);
-    let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
-        .title("desKat Settings")
-        .inner_size(520.0, 640.0)
-        .center()
-        .build();
-    match built {
-        Ok(w) => {
-            let a = app.clone();
-            w.on_window_event(move |e| {
-                if let WindowEvent::Destroyed = e {
-                    let _ = a.set_activation_policy(ActivationPolicy::Accessory);
-                }
-            });
-            let _ = w.set_focus();
-        }
-        Err(e) => {
-            eprintln!("deskat: settings window failed: {e}");
-            let _ = app.set_activation_policy(ActivationPolicy::Accessory);
+                set("size", json!(size));
+            }
         }
     }
 }

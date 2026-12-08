@@ -8,7 +8,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::MacOs as Native;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Rect {
@@ -67,78 +67,12 @@ impl Monitor {
     }
 }
 
-/// `WorldWindow` in ipc.ts.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WindowInfo {
-    pub id: u32,
-    pub bounds: Rect,
-    /// 0 = frontmost.
-    pub z: u32,
-    pub owner: String,
-    /// Filled by `mark_full_screen` (needs the monitor list).
-    pub full_screen: bool,
-}
-
-/// Sets `full_screen` on windows whose bounds equal a monitor frame (±1 pt) and returns the ids
-/// of those monitors. ponytail: on notched MacBooks a full-screen app may sit below the notch and
-/// not match; add a safe-area check if that shows up.
-pub fn mark_full_screen(windows: &mut [WindowInfo], monitors: &[Monitor]) -> Vec<String> {
-    let same = |a: &Rect, b: &Rect| {
-        (a.x - b.x).abs() <= 1.0 && (a.y - b.y).abs() <= 1.0 && (a.w - b.w).abs() <= 1.0 && (a.h - b.h).abs() <= 1.0
-    };
-    let mut ids = Vec::new();
-    for w in windows.iter_mut() {
-        if let Some(m) = monitors.iter().find(|m| same(&w.bounds, &m.frame)) {
-            w.full_screen = true;
-            if !ids.contains(&m.id) {
-                ids.push(m.id.clone());
-            }
-        }
-    }
-    ids
-}
-
-/// `InputActivity` in ipc.ts. Counts only, never key identities (privacy rule, PLAN.md §6).
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InputActivity {
-    pub keys_per_sec: u32,
-    pub mouse_per_sec: u32,
-    pub idle_sec: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PermissionKind {
-    ScreenRecording,
-    Accessibility,
-    InputMonitoring,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PermissionState {
-    Granted,
-    Denied,
-    Unknown,
-}
-
 pub trait PlatformAdapter: Send + Sync {
     /// Must be called on the main thread on macOS (returns empty otherwise).
     fn monitors(&self) -> Vec<Monitor>;
-    /// Normal-layer, on-screen windows of other apps, front to back (`full_screen` unset).
-    /// `None` when the OS refuses the list. Any thread.
-    fn list_windows(&self) -> Option<Vec<WindowInfo>>;
     /// Cheap, callable from any thread, no allocation.
     fn cursor_position(&self) -> (f64, f64);
     fn set_click_through(&self, window: &tauri::WebviewWindow, ignore: bool) -> tauri::Result<()>;
-    /// Activity since the previous call; `None` (and nothing recorded) without Input Monitoring.
-    fn input_activity(&self) -> Option<InputActivity>;
-    fn camera_or_mic_in_use(&self) -> bool;
-    fn permission_status(&self, kind: PermissionKind) -> PermissionState;
-    fn request_permission(&self, kind: PermissionKind) -> PermissionState;
-    fn open_permission_settings(&self, kind: PermissionKind);
 }
 
 #[cfg(test)]
@@ -170,14 +104,5 @@ mod tests {
         let m = mon(Rect { x: 0.0, y: 33.0, w: 1512.0, h: 945.0 }); // 4 pt auto-hide inset
         assert_eq!(m.ground_y, 982.0);
         assert_eq!(m.dock, None);
-    }
-
-    #[test]
-    fn full_screen_matches_monitor_frame() {
-        let w = |bounds| WindowInfo { id: 1, bounds, z: 0, owner: "x".into(), full_screen: false };
-        let mut ws = [w(FRAME), w(Rect { x: 0.0, y: 33.0, w: 1512.0, h: 879.0 })];
-        let ids = mark_full_screen(&mut ws, &[mon(FRAME)]);
-        assert_eq!(ids, ["1"]);
-        assert!(ws[0].full_screen && !ws[1].full_screen);
     }
 }
