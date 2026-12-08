@@ -134,14 +134,13 @@
 - flags: none
 
 ## startle
-- frames from sheets [4, 4, 4, 4, 4, 4] (picked by agent)
-- areas: [6311, 6274, 8113, 5802, 6726, 7039], palette: shared
+- frames from sheets [9, 9, 9, 9, 9, 9] (picked by agent)
+- areas: [6362, 6370, 7720, 6481, 7304, 7445], palette: shared
 - flags: 
-  - frame 2 vs 3: area 6274 vs 8113
-  - frame 3 vs 2: area 8113 vs 6274
-  - frame 3 vs 4: area 8113 vs 5802
-  - frame 4 vs 3: area 5802 vs 8113
-  - frame 5 vs 4: area 6726 vs 5802
+  - frame 2 vs 3: area 6370 vs 7720
+  - frame 3 vs 2: area 7720 vs 6370
+  - frame 3 vs 4: area 7720 vs 6481
+  - frame 4 vs 3: area 6481 vs 7720
 
 ## stretch
 - frames from sheets [15, 15, 15, 15, 15, 15] (picked by agent)
