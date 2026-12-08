@@ -64,8 +64,15 @@ ORIG_POSES = {   # the 8 rows of the original sheet, redrawn from text in the ne
             "galloping, body fully stretched, airborne, front legs forward and back legs back",
             "galloping, front paws landing, back legs in the air", "galloping, back legs swinging forward under the body",
             "galloping, legs gathered again, about to push off"],
-    "stand_to_sit": ["standing", "standing, rear starting to lower", "rear halfway down, front legs straight",
-                     "almost sitting, tail sweeping around", "sitting, tail wrapped around the paws",
+    # Side view in every frame, no left/right paw words (they flipped the cat), and the rump visibly lower in
+    # frames 2-3: "standing, rear starting to lower" came back as the standing base in 12 of 12 candidates.
+    "stand_to_sit": ["standing on all four paws, side view, head in profile facing right, tail low behind",
+                     "side view facing right: hind legs bending, rump clearly lowered a third of the way to the ground, "
+                     "front legs straight, back sloping down toward the tail",
+                     "side view facing right: hind legs folded, rump halfway to the ground, front legs straight, "
+                     "back sloping steeply down toward the tail",
+                     "side view facing right: rump almost touching the ground, front legs straight, tail sweeping forward",
+                     "sitting, side view facing right, tail wrapped around the paws",
                      "sitting upright, tail wrapped around the paws, side view, head in profile facing right"],
     "lie_down_to_sleep": ["lying chest down, head up, eyes open, paws tucked", "lying down, starting to curl, head turning",
                           "curled up, head resting on the paws, eyes half closed", "curled up asleep, eyes closed",

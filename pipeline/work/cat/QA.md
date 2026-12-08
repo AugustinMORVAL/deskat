@@ -130,8 +130,8 @@
 - flags: none
 
 ## stand_to_sit
-- frames from sheets [1, 1, 1, 1, 1, 1] (picked by agent)
-- areas: [8683, 8776, 8797, 8514, 7553, 8295], palette: shared
+- frames from sheets [12, '12.1', 12, 12, 12, 12] (picked by agent)
+- areas: [7067, 7067, 7461, 6720, 6289, 6257], palette: shared
 - flags: none
 
 ## startle
