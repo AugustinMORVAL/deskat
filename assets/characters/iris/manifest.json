@@ -1,0 +1,293 @@
+{
+ "character": "iris",
+ "description": "pixel-art calico tabby cat, faces right (mirror for left)",
+ "frameWidth": 181,
+ "frameHeight": 181,
+ "atlas": "iris_atlas.png",
+ "baselineY": 160,
+ "centerX": 90,
+ "alignment": "feet anims: paws on baselineY; every frame: body centre of mass on centerX; hang/scruff_dangle: top-anchored; climb: centred; peek: bottom edge of the cell",
+ "atlasLayout": "one animation per row, 6 frames per row, left to right",
+ "animations": {
+  "idle": {
+   "file": "animations/idle.png",
+   "atlasRow": 0,
+   "frames": 6,
+   "fps": 8,
+   "loop": true,
+   "anchor": "feet",
+   "set": "originals",
+   "props": []
+  },
+  "walk": {
+   "file": "animations/walk.png",
+   "atlasRow": 1,
+   "frames": 6,
+   "fps": 8,
+   "loop": true,
+   "anchor": "feet",
+   "set": "originals",
+   "props": []
+  },
+  "run": {
+   "file": "animations/run.png",
+   "atlasRow": 2,
+   "frames": 6,
+   "fps": 8,
+   "loop": true,
+   "anchor": "feet",
+   "set": "originals",
+   "props": []
+  },
+  "stand_to_sit": {
+   "file": "animations/stand_to_sit.png",
+   "atlasRow": 3,
+   "frames": 6,
+   "fps": 8,
+   "loop": false,
+   "anchor": "feet",
+   "set": "originals",
+   "props": []
+  },
+  "lie_down_to_sleep": {
+   "file": "animations/lie_down_to_sleep.png",
+   "atlasRow": 4,
+   "frames": 6,
+   "fps": 8,
+   "loop": false,
+   "anchor": "feet",
+   "set": "originals",
+   "props": []
+  },
+  "jump": {
+   "file": "animations/jump.png",
+   "atlasRow": 5,
+   "frames": 6,
+   "fps": 8,
+   "loop": false,
+   "anchor": "feet",
+   "set": "originals",
+   "props": []
+  },
+  "sit_swat": {
+   "file": "animations/sit_swat.png",
+   "atlasRow": 6,
+   "frames": 6,
+   "fps": 8,
+   "loop": true,
+   "anchor": "feet",
+   "set": "originals",
+   "props": []
+  },
+  "stretch": {
+   "file": "animations/stretch.png",
+   "atlasRow": 7,
+   "frames": 6,
+   "fps": 8,
+   "loop": true,
+   "anchor": "feet",
+   "set": "originals",
+   "props": []
+  },
+  "groom": {
+   "file": "animations/groom.png",
+   "atlasRow": 8,
+   "frames": 6,
+   "fps": 6,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "loaf": {
+   "file": "animations/loaf.png",
+   "atlasRow": 9,
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "knead": {
+   "file": "animations/knead.png",
+   "atlasRow": 10,
+   "frames": 6,
+   "fps": 6,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "tail_chase": {
+   "file": "animations/tail_chase.png",
+   "atlasRow": 11,
+   "frames": 6,
+   "fps": 8,
+   "loop": false,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "belly_up": {
+   "file": "animations/belly_up.png",
+   "atlasRow": 12,
+   "frames": 6,
+   "fps": 6,
+   "loop": false,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "stalk": {
+   "file": "animations/stalk.png",
+   "atlasRow": 13,
+   "frames": 6,
+   "fps": 8,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "hang": {
+   "file": "animations/hang.png",
+   "atlasRow": 14,
+   "frames": 6,
+   "fps": 6,
+   "loop": true,
+   "anchor": "top",
+   "set": "tier1",
+   "props": []
+  },
+  "climb": {
+   "file": "animations/climb.png",
+   "atlasRow": 15,
+   "frames": 6,
+   "fps": 8,
+   "loop": true,
+   "anchor": "center",
+   "set": "tier1",
+   "props": []
+  },
+  "scruff_dangle": {
+   "file": "animations/scruff_dangle.png",
+   "atlasRow": 16,
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "anchor": "top",
+   "set": "tier1",
+   "props": []
+  },
+  "annoyed": {
+   "file": "animations/annoyed.png",
+   "atlasRow": 17,
+   "frames": 6,
+   "fps": 8,
+   "loop": false,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "purr": {
+   "file": "animations/purr.png",
+   "atlasRow": 18,
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "eat": {
+   "file": "animations/eat.png",
+   "atlasRow": 19,
+   "frames": 6,
+   "fps": 6,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "head_track": {
+   "file": "animations/head_track.png",
+   "atlasRow": 20,
+   "frames": 6,
+   "fps": 1,
+   "loop": false,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "startle": {
+   "file": "animations/startle.png",
+   "atlasRow": 21,
+   "frames": 6,
+   "fps": 10,
+   "loop": false,
+   "anchor": "feet",
+   "set": "tier1",
+   "props": []
+  },
+  "zoomies": {
+   "file": "animations/zoomies.png",
+   "atlasRow": 22,
+   "frames": 6,
+   "fps": 12,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier2",
+   "props": []
+  },
+  "pounce": {
+   "file": "animations/pounce.png",
+   "atlasRow": 23,
+   "frames": 6,
+   "fps": 10,
+   "loop": false,
+   "anchor": "feet",
+   "set": "tier2",
+   "props": []
+  },
+  "bat_cursor": {
+   "file": "animations/bat_cursor.png",
+   "atlasRow": 24,
+   "frames": 6,
+   "fps": 8,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier2",
+   "props": []
+  },
+  "knock_off": {
+   "file": "animations/knock_off.png",
+   "atlasRow": 25,
+   "frames": 6,
+   "fps": 6,
+   "loop": false,
+   "anchor": "feet",
+   "set": "tier2",
+   "props": []
+  },
+  "peek": {
+   "file": "animations/peek.png",
+   "atlasRow": 26,
+   "frames": 6,
+   "fps": 6,
+   "loop": false,
+   "anchor": "feet",
+   "set": "tier2",
+   "props": []
+  },
+  "sit_in_box": {
+   "file": "animations/sit_in_box.png",
+   "atlasRow": 27,
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "anchor": "feet",
+   "set": "tier2",
+   "props": []
+  }
+ }
+}

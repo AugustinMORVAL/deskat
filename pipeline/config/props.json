@@ -1,0 +1,100 @@
+{
+ "_doc": "Props. desc goes into the prompt. size = [axis, px] of the finished object at sheet scale (the cat is ~130 px tall). frames: list of per-frame descriptions; 'rotate:<deg>' derives a frame from frame 1 by rotation instead of generating it. layers (box): split the picked image into back/front at a y fraction chosen at build time.",
+ "props": {
+  "yarn": {
+   "desc": "a pink ball of yarn with one loose strand",
+   "size": [
+    "w",
+    40
+   ],
+   "frames": [
+    "the yarn ball",
+    "rotate:120",
+    "rotate:240"
+   ]
+  },
+  "box": {
+   "desc": "an open empty cardboard box, flaps open, seen from the front and slightly above so the inside back wall is visible, big enough for a cat to sit in",
+   "size": [
+    "w",
+    150
+   ],
+   "frames": [
+    "the box"
+   ],
+   "layers": true
+  },
+  "bowl": {
+   "desc": "a small round pet food bowl, light blue",
+   "size": [
+    "w",
+    52
+   ],
+   "frames": [
+    "the bowl full of brown kibble",
+    "the same bowl, now empty"
+   ]
+  },
+  "sock": {
+   "desc": "a single striped grey and pink sock",
+   "size": [
+    "w",
+    38
+   ],
+   "frames": [
+    "the sock lying flat"
+   ]
+  },
+  "pen": {
+   "desc": "a blue ballpoint pen",
+   "size": [
+    "w",
+    46
+   ],
+   "frames": [
+    "the pen lying flat, horizontal"
+   ]
+  },
+  "mug": {
+   "desc": "a white coffee mug with a pink stripe, handle on the right",
+   "size": [
+    "h",
+    34
+   ],
+   "frames": [
+    "the mug standing upright"
+   ]
+  },
+  "heart": {
+   "desc": "a single plain solid red heart shape with one small white highlight in the top-left lobe, like a game health icon; nothing drawn inside the heart",
+   "size": [
+    "w",
+    22
+   ],
+   "frames": [
+    "the heart"
+   ]
+  },
+  "exclaim": {
+   "desc": "a bold red exclamation mark '!' icon, like a game alert effect",
+   "size": [
+    "h",
+    26
+   ],
+   "frames": [
+    "the exclamation mark"
+   ],
+   "allow_text": true
+  },
+  "dust": {
+   "desc": "a small puff of grey-beige dust cloud, like a game landing effect",
+   "size": [
+    "w",
+    44
+   ],
+   "frames": [
+    "the dust puff"
+   ]
+  }
+ }
+}

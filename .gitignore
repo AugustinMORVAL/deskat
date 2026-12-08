@@ -1,0 +1,33 @@
+# ComfyUI: third-party clone (github.com/comfyanonymous/ComfyUI) + models, ~30 GB
+/comfyui/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Pipeline scratch: generated candidates, contact sheets, previews (~400 MB, reproducible)
+# Keep only the pick decisions and QA notes.
+/pipeline/work/**
+!/pipeline/work/*/
+!/pipeline/work/*/picks.json
+!/pipeline/work/*/palette.json
+!/pipeline/work/*/QA.md
+
+# Secrets / env
+.env
+.env.*
+!.env.example
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+*:Zone.Identifier

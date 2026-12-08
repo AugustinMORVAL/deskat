@@ -1,0 +1,62 @@
+{
+ "_props": {
+  "bowl": {
+   "1": 1,
+   "2": 3
+  },
+  "box": {
+   "1": 4
+  },
+  "dust": {
+   "1": 2
+  },
+  "exclaim": {
+   "1": 1
+  },
+  "heart": {
+   "1": 17
+  },
+  "mug": {
+   "1": 3
+  },
+  "pen": {
+   "1": 3
+  },
+  "sock": {
+   "1": 2
+  },
+  "yarn": {
+   "1": 3
+  }
+ },
+ "_by": {
+  "_prop_bowl": {
+   "1": "agent",
+   "2": "agent"
+  },
+  "_prop_box": {
+   "1": "agent"
+  },
+  "_prop_dust": {
+   "1": "agent"
+  },
+  "_prop_exclaim": {
+   "1": "agent"
+  },
+  "_prop_heart": {
+   "1": "agent"
+  },
+  "_prop_mug": {
+   "1": "agent"
+  },
+  "_prop_pen": {
+   "1": "agent"
+  },
+  "_prop_sock": {
+   "1": "agent"
+  },
+  "_prop_yarn": {
+   "1": "agent"
+  }
+ }
+}

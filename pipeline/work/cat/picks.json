@@ -1,0 +1,310 @@
+{
+ "annoyed": {
+  "by": "agent",
+  "frames": [
+   5,
+   5,
+   5,
+   5,
+   5,
+   5
+  ]
+ },
+ "bat_cursor": {
+  "by": "agent",
+  "frames": [
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ]
+ },
+ "belly_up": {
+  "by": "agent",
+  "frames": [
+   9,
+   9,
+   9,
+   9,
+   9,
+   9
+  ]
+ },
+ "climb": {
+  "by": "agent",
+  "frames": [
+   13,
+   13,
+   13,
+   13,
+   13,
+   13
+  ]
+ },
+ "eat": {
+  "by": "agent",
+  "frames": [
+   2,
+   2,
+   2,
+   2,
+   2,
+   2
+  ]
+ },
+ "groom": {
+  "by": "agent",
+  "frames": [
+   3,
+   3,
+   3,
+   3,
+   3,
+   3
+  ]
+ },
+ "hang": {
+  "by": "agent",
+  "frames": [
+   12,
+   12,
+   "9.3",
+   12,
+   "9.2",
+   12
+  ]
+ },
+ "head_track": {
+  "by": "agent",
+  "frames": [
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ]
+ },
+ "idle": {
+  "by": "agent",
+  "frames": [
+   12,
+   12,
+   12,
+   12,
+   12,
+   12
+  ]
+ },
+ "jump": {
+  "by": "agent",
+  "frames": [
+   10,
+   10,
+   10,
+   10,
+   10,
+   10
+  ]
+ },
+ "knead": {
+  "by": "agent",
+  "frames": [
+   8,
+   8,
+   8,
+   8,
+   8,
+   8
+  ]
+ },
+ "knock_off": {
+  "by": "agent",
+  "frames": [
+   7,
+   7,
+   7,
+   7,
+   7,
+   7
+  ]
+ },
+ "lie_down_to_sleep": {
+  "by": "agent",
+  "frames": [
+   2,
+   2,
+   2,
+   2,
+   2,
+   2
+  ]
+ },
+ "loaf": {
+  "by": "agent",
+  "frames": [
+   2,
+   2,
+   2,
+   2,
+   2,
+   2
+  ]
+ },
+ "peek": {
+  "by": "agent",
+  "frames": [
+   5,
+   5,
+   5,
+   "5.3",
+   "5.6",
+   "5.1"
+  ]
+ },
+ "pounce": {
+  "by": "agent",
+  "frames": [
+   2,
+   2,
+   2,
+   2,
+   2,
+   2
+  ]
+ },
+ "purr": {
+  "by": "agent",
+  "frames": [
+   2,
+   2,
+   2,
+   2,
+   2,
+   2
+  ]
+ },
+ "run": {
+  "by": "agent",
+  "frames": [
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ]
+ },
+ "scruff_dangle": {
+  "by": "agent",
+  "frames": [
+   18,
+   18,
+   18,
+   18,
+   18,
+   18
+  ]
+ },
+ "sit_in_box": {
+  "by": "agent",
+  "frames": [
+   2,
+   2,
+   2,
+   2,
+   2,
+   2
+  ]
+ },
+ "sit_swat": {
+  "by": "agent",
+  "frames": [
+   1,
+   1,
+   1,
+   1,
+   1,
+   1
+  ]
+ },
+ "stalk": {
+  "by": "agent",
+  "frames": [
+   7,
+   "7m",
+   "7m",
+   5,
+   5,
+   7
+  ]
+ },
+ "stand_to_sit": {
+  "by": "agent",
+  "frames": [
+   1,
+   1,
+   1,
+   1,
+   1,
+   1
+  ]
+ },
+ "startle": {
+  "by": "agent",
+  "frames": [
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ]
+ },
+ "stretch": {
+  "by": "agent",
+  "frames": [
+   11,
+   11,
+   11,
+   11,
+   11,
+   11
+  ]
+ },
+ "tail_chase": {
+  "by": "agent",
+  "frames": [
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ]
+ },
+ "walk": {
+  "by": "agent",
+  "frames": [
+   1,
+   1,
+   1,
+   1,
+   1,
+   1
+  ]
+ },
+ "zoomies": {
+  "by": "agent",
+  "frames": [
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ]
+ }
+}

@@ -1,0 +1,38 @@
+{
+ "scale": "same pixel scale as characters/iris",
+ "items": {
+  "heart": {
+   "description": "a single plain solid red heart shape with one small white highlight in the top-left lobe, like a game health icon; nothing drawn inside the heart",
+   "frames": 1,
+   "states": [
+    "the heart"
+   ],
+   "file": "heart.png",
+   "frameWidth": 26,
+   "frameHeight": 24,
+   "layout": "horizontal strip, frames bottom-centred"
+  },
+  "exclaim": {
+   "description": "a bold red exclamation mark '!' icon, like a game alert effect",
+   "frames": 1,
+   "states": [
+    "the exclamation mark"
+   ],
+   "file": "exclaim.png",
+   "frameWidth": 12,
+   "frameHeight": 30,
+   "layout": "horizontal strip, frames bottom-centred"
+  },
+  "dust": {
+   "description": "a small puff of grey-beige dust cloud, like a game landing effect",
+   "frames": 1,
+   "states": [
+    "the dust puff"
+   ],
+   "file": "dust.png",
+   "frameWidth": 48,
+   "frameHeight": 34,
+   "layout": "horizontal strip, frames bottom-centred"
+  }
+ }
+}

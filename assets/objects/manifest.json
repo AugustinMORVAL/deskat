@@ -1,0 +1,77 @@
+{
+ "scale": "same pixel scale as characters/iris",
+ "items": {
+  "yarn": {
+   "description": "a pink ball of yarn with one loose strand",
+   "frames": 3,
+   "states": [
+    "the yarn ball",
+    "rotate:120",
+    "rotate:240"
+   ],
+   "file": "yarn.png",
+   "frameWidth": 56,
+   "frameHeight": 58,
+   "layout": "horizontal strip, frames bottom-centred"
+  },
+  "box": {
+   "description": "an open empty cardboard box, flaps open, seen from the front and slightly above so the inside back wall is visible, big enough for a cat to sit in",
+   "frames": 1,
+   "states": [
+    "the box"
+   ],
+   "layers": {
+    "back": "box_back.png",
+    "front": "box_front.png"
+   },
+   "note": "draw back, then the cat, then front",
+   "width": 154,
+   "height": 136
+  },
+  "bowl": {
+   "description": "a small round pet food bowl, light blue",
+   "frames": 2,
+   "states": [
+    "the bowl full of brown kibble",
+    "the same bowl, now empty"
+   ],
+   "file": "bowl.png",
+   "frameWidth": 56,
+   "frameHeight": 46,
+   "layout": "horizontal strip, frames bottom-centred"
+  },
+  "sock": {
+   "description": "a single striped grey and pink sock",
+   "frames": 1,
+   "states": [
+    "the sock lying flat"
+   ],
+   "file": "sock.png",
+   "frameWidth": 42,
+   "frameHeight": 62,
+   "layout": "horizontal strip, frames bottom-centred"
+  },
+  "pen": {
+   "description": "a blue ballpoint pen",
+   "frames": 1,
+   "states": [
+    "the pen lying flat, horizontal"
+   ],
+   "file": "pen.png",
+   "frameWidth": 50,
+   "frameHeight": 12,
+   "layout": "horizontal strip, frames bottom-centred"
+  },
+  "mug": {
+   "description": "a white coffee mug with a pink stripe, handle on the right",
+   "frames": 1,
+   "states": [
+    "the mug standing upright"
+   ],
+   "file": "mug.png",
+   "frameWidth": 40,
+   "frameHeight": 38,
+   "layout": "horizontal strip, frames bottom-centred"
+  }
+ }
+}

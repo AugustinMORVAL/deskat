@@ -1,0 +1,376 @@
+{
+ "_doc": "Move plans. ref = [source row id, frame 1-6] used as image 1. same = frames copied from another frame's pick instead of generated. anchor: feet (default) | top | center. framing replaces the default 'Full body, centered...' line. fps/loop feed the animations.json entry.",
+ "source_rows": [
+  "idle",
+  "walk",
+  "run",
+  "stand_to_sit",
+  "lie_down_to_sleep",
+  "jump",
+  "sit_swat",
+  "stretch"
+ ],
+ "moves": {
+  "groom": {
+   "tier": 1,
+   "ref": [
+    "stand_to_sit",
+    6
+   ],
+   "loop": true,
+   "fps": 6,
+   "poses": [
+    "sitting upright, right front paw starting to lift",
+    "paw raised to chest height, head tilting down toward it",
+    "licking the raised paw, small pink tongue visible, eyes half closed",
+    "same, eyes closed, head slightly lower",
+    "wiping the paw over its ear and cheek",
+    "paw back on the ground, eyes open"
+   ]
+  },
+  "loaf": {
+   "tier": 1,
+   "ref": [
+    "lie_down_to_sleep",
+    1
+   ],
+   "loop": true,
+   "fps": 4,
+   "poses": [
+    "lying chest down, all paws tucked under the body, tail wrapped along the side, eyes open",
+    "same, chest slightly raised (breathing in)",
+    "same, eyes half closed",
+    "same, eyes closed, chest slightly lowered",
+    "same, eyes closed, ears relaxed",
+    "same, eyes half open"
+   ]
+  },
+  "knead": {
+   "tier": 1,
+   "ref": [
+    "stand_to_sit",
+    3
+   ],
+   "loop": true,
+   "fps": 6,
+   "same": {
+    "6": 1
+   },
+   "poses": [
+    "sitting low, both front paws on the ground, eyes half closed, content",
+    "sitting low, left front paw lifted a little, right front paw pressing down, eyes half closed",
+    "sitting low, both front paws pressing down, body rocking forward, eyes closed",
+    "sitting low, right front paw lifted a little, left front paw pressing down, eyes half closed",
+    "sitting low, both front paws pressing down, body rocking back, eyes closed",
+    "same as 1"
+   ]
+  },
+  "tail_chase": {
+   "tier": 1,
+   "ref": [
+    "idle",
+    1
+   ],
+   "loop": false,
+   "fps": 8,
+   "poses": [
+    "standing, head turned back looking at its own tail",
+    "body curving into a C, head reaching toward the tail",
+    "hopping sideways in the curved pose, tail just out of reach",
+    "curled tightly, front paw swiping at the tail",
+    "losing balance, legs splayed",
+    "sitting, slightly dazed, head tilted"
+   ]
+  },
+  "belly_up": {
+   "tier": 1,
+   "ref": [
+    "lie_down_to_sleep",
+    1
+   ],
+   "loop": false,
+   "fps": 6,
+   "poses": [
+    "lying on its side, relaxed",
+    "rolling onto its back, legs bending upward",
+    "fully on its back, belly exposed, all four paws curled in the air",
+    "same, wiggling, head tilted toward the viewer",
+    "same, front paws stretched above the head",
+    "rolling back onto its side"
+   ]
+  },
+  "stalk": {
+   "tier": 1,
+   "ref": [
+    "jump",
+    1
+   ],
+   "loop": true,
+   "fps": 8,
+   "same": {
+    "6": 2
+   },
+   "poses": [
+    "low crouch, belly close to the ground, eyes wide, ears forward",
+    "low crouch with the rear end raised, tail low and straight",
+    "low crouch, rear raised, rear wiggling to the left",
+    "low crouch, rear raised, rear wiggling to the right",
+    "low crouch, body compressed, about to spring",
+    "same as 2"
+   ]
+  },
+  "hang": {
+   "tier": 1,
+   "ref": [
+    "idle",
+    1
+   ],
+   "loop": true,
+   "fps": 6,
+   "same": {
+    "6": 1
+   },
+   "anchor": "top",
+   "framing": "Hanging from a ledge (the ledge is not drawn) by both front paws, paws at the top of the cell, body hanging vertically below, back legs dangling. Full body, nothing cropped.",
+   "poses": [
+    "hanging by both front paws from an invisible ledge, body vertical, back legs dangling, tail down",
+    "same, back legs kicking slightly",
+    "same, body swaying slightly to the left",
+    "same, body swaying slightly to the right",
+    "same, back legs scrabbling, trying to pull up",
+    "same as 1"
+   ]
+  },
+  "climb": {
+   "tier": 1,
+   "ref": [
+    "walk",
+    1
+   ],
+   "loop": true,
+   "fps": 8,
+   "same": {
+    "6": 1
+   },
+   "anchor": "center",
+   "framing": "Climbing straight up a vertical surface (surface not drawn), head toward the top of the image, claws out. Full body, centered, nothing cropped.",
+   "poses": [
+    "climbing up the vertical surface, left front paw reaching up, right back leg pushing",
+    "climbing, body stretched vertically, all four paws on the surface, head up",
+    "climbing, right front paw reaching up, left back leg pushing",
+    "climbing, body stretched vertically, all four paws on the surface, head up",
+    "climbing, back legs bunching up under the body, front paws gripping",
+    "same as 1"
+   ]
+  },
+  "scruff_dangle": {
+   "tier": 1,
+   "ref": [
+    "idle",
+    1
+   ],
+   "loop": true,
+   "fps": 4,
+   "anchor": "top",
+   "framing": "Held up by the loose skin at the back of the neck (the scruff); nothing drawn above the cat; the back of the neck is the highest point, near the top of the cell; body hanging limp vertically below it. Full body, nothing cropped.",
+   "poses": [
+    "dangling limp by the scruff, front paws hanging down in front of the chest, back legs dangling, tail down, eyes wide",
+    "same, back legs slightly curled",
+    "same, tail curling to one side",
+    "same, back legs tucked up",
+    "same, annoyed look, ears slightly back",
+    "same, legs dangling relaxed, eyes half closed"
+   ]
+  },
+  "annoyed": {
+   "tier": 1,
+   "ref": [
+    "idle",
+    1
+   ],
+   "loop": false,
+   "fps": 8,
+   "poses": [
+    "standing, ears starting to flatten",
+    "ears flat back, tail puffed",
+    "back arched, fur slightly raised, mouth open hissing",
+    "same, more intense",
+    "head turning away, ears still flat",
+    "standing, looking away, tail flicking"
+   ]
+  },
+  "purr": {
+   "tier": 1,
+   "ref": [
+    "stand_to_sit",
+    6
+   ],
+   "loop": true,
+   "fps": 4,
+   "poses": [
+    "sitting, soft open eyes",
+    "eyes half closed",
+    "eyes closed, content expression",
+    "eyes closed, head tilted slightly",
+    "eyes half open",
+    "eyes open"
+   ]
+  },
+  "eat": {
+   "tier": 1,
+   "ref": [
+    "stand_to_sit",
+    3
+   ],
+   "loop": true,
+   "fps": 6,
+   "poses": [
+    "standing, head lowering",
+    "head down at ground level, mouth near the ground",
+    "chewing, mouth open",
+    "head lifted slightly, chewing",
+    "head down again",
+    "head up, licking its lips"
+   ]
+  },
+  "head_track": {
+   "tier": 1,
+   "ref": [
+    "stand_to_sit",
+    6
+   ],
+   "loop": false,
+   "fps": 1,
+   "poses_not_sequence": true,
+   "poses": [
+    "sitting, looking back over its shoulder (up-left)",
+    "sitting, looking straight up",
+    "sitting, looking up and forward (up-right)",
+    "sitting, looking straight forward",
+    "sitting, looking down and forward",
+    "sitting, looking down at its paws"
+   ]
+  },
+  "startle": {
+   "tier": 1,
+   "ref": [
+    "jump",
+    2
+   ],
+   "loop": false,
+   "fps": 10,
+   "poses": [
+    "crouched, eyes wide, surprised",
+    "airborne straight up, back arched, legs extended",
+    "peak of the hop, fur puffed, tail bushy",
+    "coming down, legs reaching for the ground",
+    "landed, legs stiff",
+    "standing, wide-eyed stare"
+   ]
+  },
+  "zoomies": {
+   "tier": 2,
+   "ref": [
+    "run",
+    3
+   ],
+   "loop": true,
+   "fps": 12,
+   "poses": [
+    "sprinting at full speed, body stretched long, ears flat back, eyes wide",
+    "legs bunched under the body mid-gallop, ears back, tail straight out",
+    "front legs reaching far forward, back legs pushing off",
+    "airborne, all four legs tucked under the body",
+    "front legs landing, back legs swinging forward",
+    "body stretched again, fur slightly puffed, wild eyes"
+   ]
+  },
+  "pounce": {
+   "tier": 2,
+   "ref": [
+    "jump",
+    1
+   ],
+   "loop": false,
+   "fps": 10,
+   "poses": [
+    "crouched low, rear raised, eyes locked on a target",
+    "springing forward, back legs extending",
+    "airborne, front paws reaching forward and down, claws out",
+    "landing front paws first, pinning the ground",
+    "both front paws pressed together on the ground, rear up",
+    "looking down at its paws, pleased"
+   ]
+  },
+  "bat_cursor": {
+   "tier": 2,
+   "ref": [
+    "sit_swat",
+    1
+   ],
+   "loop": true,
+   "fps": 8,
+   "poses": [
+    "sitting, looking up at something above and in front",
+    "right front paw lifting toward the upper right",
+    "swatting up, paw fully extended high, claws out",
+    "paw coming back down, still looking up",
+    "left front paw lifting for another swat",
+    "sitting, eyes fixed on the target above"
+   ]
+  },
+  "knock_off": {
+   "tier": 2,
+   "ref": [
+    "sit_swat",
+    1
+   ],
+   "loop": false,
+   "fps": 6,
+   "poses": [
+    "sitting, staring down at something on the ground just in front",
+    "still sitting, slowly extending one front paw forward at ground level",
+    "still sitting, paw pushing forward along the ground",
+    "still sitting, paw fully extended forward, leaning forward, looking down",
+    "still sitting, paw pulled back, looking down, watching something fall",
+    "sitting upright, smug satisfied look"
+   ]
+  },
+  "peek": {
+   "tier": 2,
+   "ref": [
+    "stand_to_sit",
+    6
+   ],
+   "loop": false,
+   "fps": 6,
+   "framing": "The cat peeks up from below: its body is cut off by the bottom edge of its cell.",
+   "poses": [
+    "only the tips of the ears visible at the bottom edge",
+    "ears and eyes visible above the bottom edge, curious",
+    "whole head and both front paws resting on the bottom edge",
+    "same, head tilted, curious",
+    "sinking back down, only ears and eyes visible",
+    "only the tips of the ears visible"
+   ]
+  },
+  "sit_in_box": {
+   "tier": 2,
+   "ref": [
+    "stand_to_sit",
+    6
+   ],
+   "loop": true,
+   "fps": 4,
+   "framing": "The cat sits low as if inside a box (no box drawn).",
+   "poses": [
+    "sitting low, content, eyes open",
+    "sitting low, eyes half closed",
+    "sitting low, looking to the left",
+    "sitting low, looking to the right",
+    "ducking down a little, only head and shoulders high",
+    "popping up, ears forward, alert"
+   ]
+  }
+ }
+}
