@@ -1,0 +1,109 @@
+// Animation player: plays animations.json clips (durations, loop/one_shot, frame events) and routes
+// every pose change through the transition graph, finishing one-shots unless preempted.
+import { findPath } from "./graph";
+import type { AnimationDef } from "../types/assets";
+
+/** What the player needs of a clip (clips.ts builds the full Clip with art). */
+export interface PlayClip {
+  id: string;
+  def: AnimationDef;
+  durations: number[]; // ms per resolved frame, `speed` transform applied
+  loop: boolean;
+  events: string[][]; // event names per frame
+}
+
+export class Player<C extends PlayClip = PlayClip> {
+  clip: C;
+  frame = 0;
+  private t = 0; // ms into the current frame
+  clipT = 0; // ms since the clip started (drives transforms)
+  frameT0 = 0; // clipT when the current frame was entered (squash `atFrame`)
+  done = false; // one-shot reached its end and holds its last frame
+  manual = false; // frames driven from outside (distance-driven gait, jump flight)
+  private preempted = false;
+  private queue: string[] = [];
+  onEvent: (name: string, clip: C) => void = () => {};
+
+  constructor(private lib: ReadonlyMap<string, C>, start: string) {
+    this.clip = lib.get(start)!;
+  }
+
+  /** At `id` with nothing queued, and (if one-shot) finished. */
+  at(id: string) {
+    return this.clip.id === id && this.settled();
+  }
+  settled() {
+    return this.queue.length === 0 && (this.clip.loop || this.done);
+  }
+
+  /** Routes to `id` by the shortest path; replays a finished one-shot. False if unreachable. */
+  goTo(id: string): boolean {
+    if (id === this.clip.id) {
+      this.queue = [];
+      if (!this.clip.loop && (this.done || this.preempted)) this.start(this.clip);
+      return true;
+    }
+    const path = findPath((c) => this.lib.get(c)?.def.transitions, this.clip.id, id);
+    if (!path) {
+      console.warn(`no transition path ${this.clip.id} -> ${id}`);
+      return false;
+    }
+    this.queue = path.slice(1);
+    this.advance();
+    return true;
+  }
+
+  /** Higher-priority interrupt: the current one-shot may be left right away. */
+  preempt() {
+    this.preempted = true;
+    this.manual = false;
+    this.advance();
+  }
+
+  /** Jumps straight to a clip, bypassing the graph (physical events only: falls). */
+  force(id: string, frame = 0) {
+    this.queue = [];
+    this.start(this.lib.get(id)!);
+    if (frame) this.setFrame(frame);
+  }
+
+  setFrame(i: number) {
+    if (i === this.frame) return;
+    this.frame = i;
+    this.t = 0;
+    this.frameT0 = this.clipT;
+    for (const e of this.clip.events[i] ?? []) this.onEvent(e, this.clip);
+  }
+
+  /** Advances time; returns ms until the next frame change (Infinity when nothing is scheduled). */
+  update(dt: number): number {
+    this.clipT += dt;
+    if (!this.manual && !this.done) {
+      this.t += dt;
+      const n = this.clip.durations.length;
+      for (let guard = 0; this.t >= this.clip.durations[this.frame]! && guard < 64; guard++) {
+        const over = this.t - this.clip.durations[this.frame]!;
+        if (this.frame === n - 1 && !this.clip.loop) {
+          this.done = true;
+          break;
+        }
+        this.setFrame((this.frame + 1) % n);
+        this.t = over;
+      }
+    }
+    this.advance();
+    return this.manual || this.done ? Infinity : this.clip.durations[this.frame]! - this.t;
+  }
+
+  private advance() {
+    while (this.queue.length && (this.clip.loop || this.done || this.preempted)) this.start(this.lib.get(this.queue.shift()!)!);
+  }
+
+  private start(c: C) {
+    this.clip = c;
+    this.frame = -1;
+    this.t = this.clipT = 0;
+    this.done = this.preempted = this.manual = false;
+    this.setFrame(0);
+  }
+}

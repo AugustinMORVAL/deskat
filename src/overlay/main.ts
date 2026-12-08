@@ -1,248 +1,190 @@
-// M1 overlay: the cat idles and walks back and forth on the ground line (Dock top) of a transparent,
-// full-monitor window. No brain yet (M2): a tiny rest / turn / walk loop.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { Application, Sprite, type Texture } from "pixi.js";
+// Overlay entry. The overlay on the primary monitor runs the simulation (brain, needs, body) and
+// draws the cat; secondary overlays only render the DrawLists the primary sends them.
 import animationsJson from "../data/animations.json";
-import { frameTexture, loadSource, loadSprites, maskBits, resolveAnim, type ResolvedAnim } from "../sprites";
+import { loadSource, loadSprites } from "../sprites";
 import type { AnimationsFile } from "../types/assets";
-import type { HitRegion, OverlayInfo } from "../types/ipc";
+import type { CursorPos, MenuAction, MonitorInfo, OverlayInfo, Settings } from "../types/ipc";
+import { fallBehavior, napNow } from "./behaviors";
+import { Brain, PRIORITY, type Ctx } from "./brain";
+import { Cat } from "./cat";
+import { buildClips } from "./clips";
+import { host, inTauri } from "./host";
+import { NEEDS0, NEUTRAL, dayActivity, drift, offline, parseNeeds, rollTraits, type Needs } from "./needs";
+import { CatRenderer, PAD } from "./render";
+import { runSecondary } from "./secondary";
+import { world } from "./world";
 
-// Integer zoom 1..3 (a setting in M5). 1 art px = ZOOM *physical* px, so on Retina the cat is drawn
-// at native pixel size (user decision) and stays pixel-sharp; positions snap to the physical grid.
-const ZOOM = 1;
-const scale = () => ZOOM / devicePixelRatio; // logical points per art px
-const snap = (v: number) => Math.round(v * devicePixelRatio) / devicePixelRatio;
-// Ground distance covered by one walk frame, in art px. Measured from the walk row: the planted paw
-// near baselineY slides back ~1-5 px between frames (the generated cycle is not perfectly regular).
-// Calibration knob: raise it if the paws look like they slide backwards, lower it if forwards.
-const WALK_PX_PER_FRAME = 5;
-const SPEED_JITTER = 0.15; // each walk picks its cruise speed within +-15%
-const ACCEL_S = 0.45; // seconds to reach cruise speed (and to brake from it)
-const MIN_SPEED = 6; // logical px/s, so braking always arrives
-const REST_MS: [number, number] = [2500, 9000];
-const TURN_PAUSE_MS: [number, number] = [250, 550];
-const MIN_WALK = 80; // logical px
+const SAVE_EVERY_MS = 30_000;
+const SAVE_ON_DELTA = 5; // a need moved this much since the last save
+const CURSOR_RECENT_MS = 15_000; // cursor counts as "around" this long after it last moved
+const ATTENTION_PX = 250; // logical px: cursor this close = attention (affection rises)
 
-const rand = (a: number, b: number) => a + Math.random() * (b - a);
+let info: OverlayInfo = await host.overlayInfo();
+world.monitors = info.monitors;
+if (info.monitor.primary) await runPrimary();
+else await runSecondary(info);
 
-// ---------- host: Tauri, or a plain browser tab for debugging ----------
-const inTauri = "__TAURI_INTERNALS__" in window;
-const fakeInfo = (): OverlayInfo => {
-  const frame = { x: 0, y: 0, w: innerWidth, h: innerHeight };
-  return { monitor: { frame, workArea: frame, scaleFactor: devicePixelRatio }, groundY: innerHeight - 70 };
-};
-const sendHitRegion = (region: HitRegion | null) => {
-  if (inTauri) invoke("set_hit_region", { region }).catch((e) => console.error("set_hit_region", e));
-};
-let info = inTauri ? await invoke<OverlayInfo>("overlay_info") : fakeInfo();
-
-// ---------- assets ----------
-const sprites = await loadSprites();
-const byId = new Map((animationsJson as AnimationsFile).animations.map((d) => [d.id, d]));
-const clip = (id: string) => {
-  const r = resolveAnim(byId.get(id)!, sprites);
-  if (typeof r === "string") throw new Error(r);
-  return { ...r, textures: [] as Texture[] };
-};
-const clips = { idle: clip("idle"), walk: clip("walk") };
-const ch = clips.idle.ch;
-const source = await loadSource(ch.image);
-for (const c of Object.values(clips)) c.textures = c.frames.map((f) => frameTexture(source, f));
-
-// Walk frame whose silhouette best matches idle frame 0 (mask IoU): walks start and end on it, so
-// idle <-> walk never snaps between unrelated poses even though the art has no stop/start frames.
-const gaitFrame = (() => {
-  const idle = maskBits(clips.idle.masks[0]!);
-  let best = 0;
-  let bestIou = -1;
-  clips.walk.masks.forEach((m, i) => {
-    const b = maskBits(m);
-    let and = 0;
-    let or = 0;
-    for (let j = 0; j < b.length; j++) {
-      and += idle[j]! & b[j]!;
-      or += idle[j]! | b[j]!;
-    }
-    if (and / or > bestIou) [best, bestIou] = [i, and / or];
+async function runPrimary() {
+  // ---------- settings (first launch: roll the personality and save it) ----------
+  const defaults = (): Settings => ({
+    zoom: 1, speed: 1, traits: rollTraits(), needsEnabled: true,
+    features: { cursorGames: true, windowWalking: true, typingReactions: true, multiMonitor: true, knickKnacks: true },
+    sound: { enabled: false, volume: 0.5 }, launchAtLogin: false,
   });
-  return best;
-})();
-
-// ---------- renderer: we drive it ourselves (no Pixi ticker) ----------
-const app = new Application();
-// Perf (PLAN §2 rule 6): the canvas is only the cat's cell. Pixi redraws it only when the frame or
-// mirroring changes; moving is a CSS transform the compositor handles, not a full-screen re-render.
-const cellSize = () => ch.frameWidth * scale();
-await app.init({
-  width: cellSize(),
-  height: cellSize(),
-  backgroundAlpha: 0,
-  resolution: devicePixelRatio,
-  autoDensity: true,
-  roundPixels: false, // we snap to physical pixels ourselves
-  antialias: false,
-  autoStart: false,
-});
-document.body.appendChild(app.canvas);
-const sprite = new Sprite();
-app.stage.addChild(sprite);
-
-// ---------- cat state ----------
-type Clip = ResolvedAnim & { textures: Texture[] };
-let anim: Clip = clips.idle;
-let frame = 0;
-let frameT = 0; // ms into the current frame (time-driven clips)
-let mode: "rest" | "turn" | "walk" = "rest";
-let wait = rand(...REST_MS); // ms left in rest / turn
-let cx = info.monitor.frame.w / 2; // feet x (cell centerX), logical px, float
-let mirrored = false; // art faces right; mirrored = facing left
-let target = cx;
-let v = 0;
-let vmax = 0;
-let walked = 0; // ground distance since the walk started; drives the walk frames
-
-const stride = () => WALK_PX_PER_FRAME * scale(); // logical px per walk frame
-const minX = () => ch.centerX * scale();
-const maxX = () => info.monitor.frame.w - (ch.frameWidth - ch.centerX) * scale();
-const clampX = (x: number) => Math.min(maxX(), Math.max(minX(), x));
-
-function setAnim(next: Clip) {
-  if (next === anim) return;
-  if (!anim.def.transitions.includes(next.def.id)) throw new Error(`no transition ${anim.def.id} -> ${next.def.id}`);
-  anim = next;
-  frame = 0;
-  frameT = 0;
-}
-
-/** Time-driven playback; returns ms until the next frame change. */
-function play(dt: number): number {
-  frameT += dt;
-  while (frameT >= anim.durations[frame]!) {
-    frameT -= anim.durations[frame]!;
-    frame = (frame + 1) % anim.frames.length;
+  const loaded = await host.loadSettings();
+  const traitsOk = (t: unknown) => !!t && ["lazy", "curious", "clingy", "chaotic"].every((k) => typeof (t as Record<string, unknown>)[k] === "number");
+  let settings: Settings = { ...defaults(), ...(loaded ?? {}) };
+  if (!loaded || !traitsOk(loaded.traits)) {
+    settings.traits = rollTraits();
+    await host.saveSettings(settings);
   }
-  return anim.durations[frame]! - frameT;
-}
 
-function startWalk() {
-  mode = "walk";
-  setAnim(clips.walk);
-  walked = gaitFrame * stride(); // start on the frame closest to the idle pose
-  v = 0;
-  // Cruise speed = the clip's nominal fps times its stride, so the art plays at its authored pace.
-  vmax = stride() * (1000 / clips.walk.durations[0]!) * rand(1 - SPEED_JITTER, 1 + SPEED_JITTER);
-}
+  // ---------- assets ----------
+  const sprites = await loadSprites();
+  const file = animationsJson as AnimationsFile;
+  const ch = sprites.characters[file.character]!;
+  const lib = buildClips(file, sprites, await loadSource(ch.image));
+  const renderer = await CatRenderer.create(sprites);
+  const cat = new Cat(lib);
 
-function stopWalk() {
-  mode = "rest";
-  v = 0;
-  setAnim(clips.idle);
-  wait = rand(...REST_MS);
-}
+  // ---------- restore (needs with capped offline decay, position on its monitor) ----------
+  const saved = ((await host.loadState()) ?? {}) as { needs?: unknown; pos?: { x?: unknown; monitorId?: unknown }; lastSeen?: unknown };
+  let needs: Needs = parseNeeds(saved.needs);
+  if (typeof saved.lastSeen === "number") needs = offline(needs, Date.now() - saved.lastSeen);
+  let monId = "";
+  const place = (x: number, m: MonitorInfo) => {
+    monId = settings.features.multiMonitor ? m.id : world.primary().id;
+    const mon = world.monitor(monId)!;
+    cat.unit = settings.zoom / mon.scaleFactor;
+    cat.x = Math.min(mon.frame.x + mon.frame.w - ch.centerX * cat.unit, Math.max(mon.frame.x + ch.centerX * cat.unit, x));
+    cat.y = mon.groundY;
+  };
+  const savedMon = typeof saved.pos?.monitorId === "string" ? world.monitor(saved.pos.monitorId) : undefined;
+  if (savedMon && typeof saved.pos?.x === "number") place(saved.pos.x, savedMon);
+  else place(world.primary().frame.x + world.primary().frame.w / 2, world.primary());
 
-/** Advances the simulation; returns ms until something next needs to change (0 = every display frame). */
-function update(dt: number): number {
-  if (mode === "walk") {
-    const rem = Math.abs(target - cx);
-    const accel = vmax / ACCEL_S;
-    // ease-in (bounded acceleration) and ease-out (brake so we stop exactly on target)
-    const s = Math.min(dt, 100) / 1000; // a suspended window must not teleport the cat
-    v = Math.max(MIN_SPEED, Math.min(vmax, v + accel * s, Math.sqrt(2 * accel * rem)));
-    const step = Math.min(rem, v * s);
-    cx += Math.sign(target - cx) * step;
-    walked += step;
-    // Frame index tied to distance travelled, not time: no foot sliding at any speed.
-    frame = Math.floor(walked / stride() + 1e-6) % anim.frames.length;
-    if (rem - step < 0.01) stopWalk();
-    return 0;
-  }
-  const nextFrame = play(dt);
-  wait -= dt;
-  if (wait > 0) return Math.min(nextFrame, wait);
-  if (mode === "rest") {
-    const lo = minX();
-    const hi = maxX();
-    if (hi - lo < MIN_WALK) return (wait = rand(...REST_MS));
-    do target = rand(lo, hi);
-    while (Math.abs(target - cx) < MIN_WALK);
-    // Whole gait cycles only, so the walk ends on gaitFrame and hands over cleanly to idle.
-    const cycle = stride() * clips.walk.frames.length;
-    const dir = Math.sign(target - cx);
-    let d = Math.max(1, Math.round(Math.abs(target - cx) / cycle)) * cycle;
-    while (d > cycle && (cx + dir * d < lo || cx + dir * d > hi)) d -= cycle;
-    target = cx + dir * d;
-    if (target < cx !== mirrored) {
-      mode = "turn"; // brief pause before turning around
-      return (wait = rand(...TURN_PAUSE_MS));
+  let lastSave = { t: performance.now(), needs: { ...needs }, monId };
+  const save = async () => {
+    lastSave = { t: performance.now(), needs: { ...needs }, monId };
+    await host.saveState({ v: 1, needs, pos: { x: Math.round(cat.x), monitorId: monId }, lastSeen: Date.now() });
+  };
+
+  // ---------- brain ----------
+  const ctx: Ctx = { now: 0, needs: NEUTRAL, traits: settings.traits, day: 0, cursor: null, platform: null, toys: world.toys, activity: "rest" };
+  let needsT = performance.now();
+  const refresh = (c: Ctx) => {
+    const dt = c.now - needsT;
+    needsT = c.now;
+    const cur = world.cursor && c.now - world.cursor.t < CURSOR_RECENT_MS ? world.cursor : null;
+    const dist = cur ? Math.hypot(cur.x - cat.x, cur.y - (cat.y - 40 * cat.unit)) : Infinity;
+    if (settings.needsEnabled) needs = dt > 60_000 ? offline(needs, dt) : drift(needs, cat.activity(), dt, dist < ATTENTION_PX);
+    c.needs = settings.needsEnabled ? needs : NEUTRAL;
+    c.traits = settings.traits;
+    c.day = dayActivity();
+    c.cursor = cur ? { x: cur.x, y: cur.y, dist, idleMs: c.now - cur.t } : null;
+    c.platform = cat.platform;
+    c.activity = cat.activity();
+    cat.speedFactor = settings.speed * (0.8 + 0.2 * (c.needs.energy / 100)); // tired = slower walk
+    const moved = (["energy", "hunger", "affection", "playfulness"] as const).some((k) => Math.abs(needs[k] - lastSave.needs[k]) >= SAVE_ON_DELTA);
+    if (moved || monId !== lastSave.monId || c.now - lastSave.t > SAVE_EVERY_MS) void save();
+  };
+  const brain = new Brain(cat, ctx, refresh, () => cat.preempt());
+  cat.onUngrounded = () => {
+    brain.interrupt(fallBehavior, PRIORITY.WORLD);
+    cat.fall();
+  };
+
+  // ---------- outputs: hit region and secondary draw lists, only on change ----------
+  let lastHit = "";
+  let lastMask: unknown = null;
+  const syncHit = () => {
+    const mask = cat.player.clip.masks[cat.player.frame]!;
+    const key = `${renderer.cellX},${renderer.cellY},${cat.unit},${cat.mirrored}`;
+    if (key === lastHit && mask === lastMask) return;
+    // The mask (~5 KB) is only sent when the frame changes; moves send the position alone.
+    host.setHitRegions([{ id: "cat", x: renderer.cellX, y: renderer.cellY, scale: cat.unit, mirrored: cat.mirrored, maskW: mask.w, maskH: mask.h, ...(mask !== lastMask ? { mask: mask.mask } : {}) }]);
+    lastHit = key;
+    lastMask = mask;
+  };
+  const drawn = new Map<string, string>();
+  const syncDraw = () => {
+    if (!inTauri) return;
+    const side = (ch.frameWidth + 2 * PAD) * cat.unit;
+    const x0 = renderer.cellX - PAD * cat.unit;
+    const y0 = renderer.cellY - PAD * cat.unit;
+    for (const m of world.monitors) {
+      if (m.primary) continue;
+      const f = m.frame;
+      const over = x0 < f.x + f.w && x0 + side > f.x && y0 < f.y + f.h && y0 + side > f.y;
+      const items = over ? renderer.drawItems(cat) : [];
+      const key = JSON.stringify(items);
+      if (key !== (drawn.get(m.id) ?? "[]")) host.emitDraw(m.id, { items });
+      drawn.set(m.id, key);
     }
-  } else {
-    mirrored = !mirrored;
+  };
+
+  // ---------- loop: rAF while something moves, a single timeout per needed change while still ----------
+  let last = performance.now();
+  let timer = 0;
+  let raf = 0;
+  const step = () => {
+    timer = raf = 0;
+    const now = performance.now();
+    const dt = now - last;
+    last = now;
+    const mon = world.monitor(monId) ?? world.primary();
+    cat.unit = settings.zoom / mon.scaleFactor;
+    cat.platform = world.platformUnder(cat.x, cat.y, monId);
+    const next = Math.min(brain.update(now), cat.update(dt), renderer.present(cat, dt, info.monitor.frame));
+    syncHit();
+    syncDraw();
+    if (next <= 16) raf = requestAnimationFrame(step);
+    else if (next < Infinity) timer = window.setTimeout(step, next);
+    else timer = window.setTimeout(step, 1000); // never fully idle: the brain still ticks
+  };
+  const wake = () => {
+    clearTimeout(timer);
+    cancelAnimationFrame(raf);
+    step();
+  };
+
+  // ---------- backend events ----------
+  host.on<CursorPos>("cursor", (p) => (world.cursor = { x: p.x, y: p.y, t: performance.now() })); // read at brain ticks; no wake
+  host.on<Settings>("settings-changed", (s) => {
+    settings = s;
+    if (!s.features.multiMonitor && monId !== world.primary().id) place(cat.x, world.primary());
+    wake();
+  });
+  host.on<MonitorInfo[]>("monitors-changed", (ms) => {
+    world.monitors = ms;
+    const me = ms.find((m) => m.id === info.monitor.id);
+    if (!me?.primary) {
+      void save().then(() => location.reload()); // this overlay is no longer the primary one
+      return;
+    }
+    info = { monitor: me, monitors: ms };
+    place(cat.x, world.monitor(monId) ?? world.primary());
+    wake();
+  });
+  host.on("reset", () => {
+    needs = { ...NEEDS0 };
+    place(world.primary().frame.x + world.primary().frame.w / 2, world.primary());
+    brain.stop();
+    void save();
+    wake();
+  });
+  host.on<MenuAction>("menu", (a) => {
+    if (a === "quit") void save().then(() => host.readyToQuit());
+    else if (a === "nap") brain.interrupt(napNow, PRIORITY.USER);
+    else if (a === "feed") needs.hunger = Math.max(0, needs.hunger - 60); // M4: the bowl appears and the cat eats
+    // "yarn" | "box" | "laser" | "summon": M3/M4. "pause" | "settings": handled by Rust.
+    wake();
+  });
+  if (!inTauri) addEventListener("pagehide", () => void save());
+
+  if (import.meta.env.DEV && !inTauri && new URLSearchParams(location.search).has("debug")) {
+    const { mountDebug } = await import("./debug");
+    mountDebug({ brain, cat, ctx, wake });
   }
-  startWalk();
-  return 0;
-}
-
-// ---------- output: draw + hit region, only on change ----------
-let lastPos = "";
-let lastArt = "";
-function present() {
-  const s = scale();
-  const x = snap(cx - ch.centerX * s);
-  const y = snap(info.groundY - ch.baselineY * s);
-  const mask = anim.masks[frame]!;
-  const art = `${anim.def.id}:${frame}|${s}|${mirrored}`;
-  const pos = `${x},${y}`;
-  if (art === lastArt && pos === lastPos) return;
-  const artChanged = art !== lastArt;
-  if (artChanged) {
-    sprite.texture = anim.textures[frame]!;
-    sprite.scale.set(mirrored ? -s : s, s);
-    sprite.position.set(mirrored ? cellSize() : 0, 0);
-    app.render();
-  }
-  if (pos !== lastPos) app.canvas.style.transform = `translate(${x}px, ${y}px)`;
-  // The mask (~5 KB) is only sent when the frame changes; moves send the position alone.
-  const maskChanged = lastArt.split("|")[0] !== art.split("|")[0];
-  sendHitRegion({ x, y, scale: s, mirrored, maskW: mask.w, maskH: mask.h, ...(maskChanged ? { mask: mask.mask } : {}) });
-  lastArt = art;
-  lastPos = pos;
-}
-
-// ---------- loop: rAF while moving, a single timeout per needed change while still ----------
-let last = performance.now();
-let timer = 0;
-let raf = 0;
-function step() {
-  timer = raf = 0;
-  const now = performance.now();
-  const dt = now - last;
-  last = now;
-  const next = update(dt);
-  present();
-  if (next <= 0) raf = requestAnimationFrame(step);
-  else timer = window.setTimeout(step, next);
-}
-
-function wake() {
-  clearTimeout(timer);
-  cancelAnimationFrame(raf);
   step();
 }
-
-function applyInfo(next: OverlayInfo) {
-  info = next;
-  app.renderer.resize(cellSize(), cellSize(), devicePixelRatio);
-  cx = clampX(cx);
-  target = clampX(target);
-  lastArt = lastPos = ""; // force a redraw and a fresh hit region
-  wake();
-}
-
-if (inTauri) await listen<OverlayInfo>("overlay-changed", (e) => applyInfo(e.payload));
-// The window itself may resize slightly after/before the event: keep the canvas matching it.
-addEventListener("resize", () => applyInfo(inTauri ? info : fakeInfo()));
-
-cx = clampX(cx);
-target = cx;
-step();

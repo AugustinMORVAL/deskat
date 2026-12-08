@@ -1,6 +1,8 @@
 //! Hit-testing the cursor against the cat's current frame mask (PLAN.md §2 rule 4).
 //! Mask encoding: src/types/assets.ts `FrameSprite.mask` (1 bit/px, row-major, MSB first, base64).
 
+use std::collections::HashMap;
+
 use base64::Engine;
 use serde::Deserialize;
 
@@ -8,6 +10,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HitRegion {
+    pub id: String,
     pub x: f64,
     pub y: f64,
     /// Logical points per art pixel (float, e.g. 0.5 on Retina at native size).
@@ -33,7 +36,7 @@ pub struct Mask {
 
 impl Mask {
     /// Builds the new region, reusing `prev`'s decoded bits when `r.mask` is omitted.
-    pub fn update(prev: Option<Mask>, r: HitRegion) -> Result<Self, String> {
+    pub fn update(prev: Option<&Mask>, r: &HitRegion) -> Result<Self, String> {
         if !(r.scale.is_finite() && r.scale > 0.0) {
             return Err(format!("invalid scale {}", r.scale));
         }
@@ -41,7 +44,7 @@ impl Mask {
             (Some(m), _) => base64::engine::general_purpose::STANDARD
                 .decode(m)
                 .map_err(|e| format!("mask is not base64: {e}"))?,
-            (None, Some(p)) if p.w == r.mask_w && p.h == r.mask_h => p.bits,
+            (None, Some(p)) if p.w == r.mask_w && p.h == r.mask_h => p.bits.clone(),
             (None, _) => return Err("mask omitted but no previous mask of that size".into()),
         };
         let need = (r.mask_w as usize * r.mask_h as usize).div_ceil(8);
@@ -51,7 +54,7 @@ impl Mask {
         Ok(Mask { x: r.x, y: r.y, scale: r.scale, mirrored: r.mirrored, w: r.mask_w, h: r.mask_h, bits })
     }
 
-    /// `lx, ly`: window-local logical points. True = opaque cat pixel under the cursor.
+    /// Global logical points. True = opaque pixel under the cursor.
     pub fn hit(&self, lx: f64, ly: f64) -> bool {
         let fx = ((lx - self.x) / self.scale).floor();
         let fy = ((ly - self.y) / self.scale).floor();
@@ -64,6 +67,28 @@ impl Mask {
         }
         let i = py * self.w as usize + px;
         (self.bits[i >> 3] >> (7 - (i & 7))) & 1 == 1
+    }
+}
+
+/// The whole set of hit regions (cat, toys, ...), keyed by `HitRegion.id`.
+#[derive(Debug, Default)]
+pub struct Regions(HashMap<String, Mask>);
+
+impl Regions {
+    /// Replaces the whole set. A region without `mask` keeps that id's previous bits. All or
+    /// nothing: on error the previous set is left untouched.
+    pub fn replace(&mut self, regions: &[HitRegion]) -> Result<(), String> {
+        let next = regions
+            .iter()
+            .map(|r| Mask::update(self.0.get(&r.id), r).map(|m| (r.id.clone(), m)).map_err(|e| format!("{}: {e}", r.id)))
+            .collect::<Result<HashMap<_, _>, _>>()?;
+        self.0 = next;
+        Ok(())
+    }
+
+    /// Global logical point over an opaque pixel of any region. No allocation.
+    pub fn hit(&self, x: f64, y: f64) -> bool {
+        self.0.values().any(|m| m.hit(x, y))
     }
 }
 
@@ -84,7 +109,7 @@ mod tests {
             }
         }
         let mask = base64::engine::general_purpose::STANDARD.encode(bytes);
-        Mask::update(None, HitRegion { x, y, scale, mirrored, mask_w: w, mask_h: h, mask: Some(mask) }).unwrap()
+        Mask::update(None, &HitRegion { id: "t".into(), x, y, scale, mirrored, mask_w: w, mask_h: h, mask: Some(mask) }).unwrap()
     }
 
     // 5x3, opaque pixels at (0,0), (4,0) and (2,1): exercises bit order across a byte boundary
@@ -150,7 +175,7 @@ mod tests {
     #[test]
     fn rejects_short_or_bad_masks() {
         let bad = |mask: &str, scale| {
-            Mask::update(None, HitRegion { x: 0.0, y: 0.0, scale, mirrored: false, mask_w: 181, mask_h: 181, mask: Some(mask.into()) })
+            Mask::update(None, &HitRegion { id: "t".into(), x: 0.0, y: 0.0, scale, mirrored: false, mask_w: 181, mask_h: 181, mask: Some(mask.into()) })
         };
         assert!(bad("AAAA", 1.0).is_err());
         assert!(bad("!!", 1.0).is_err());
@@ -164,11 +189,53 @@ mod update_tests {
 
     #[test]
     fn omitted_mask_reuses_previous_bits() {
-        let r = |mask: Option<&str>, x| HitRegion { x, y: 0.0, scale: 1.0, mirrored: false, mask_w: 8, mask_h: 1, mask: mask.map(Into::into) };
-        let first = Mask::update(None, r(Some("gA=="), 0.0)).unwrap(); // 0b1000_0000: pixel 0 opaque
-        let moved = Mask::update(Some(first), r(None, 10.0)).unwrap();
+        let r = |mask: Option<&str>, x| HitRegion { id: "cat".into(), x, y: 0.0, scale: 1.0, mirrored: false, mask_w: 8, mask_h: 1, mask: mask.map(Into::into) };
+        let first = Mask::update(None, &r(Some("gA=="), 0.0)).unwrap(); // 0b1000_0000: pixel 0 opaque
+        let moved = Mask::update(Some(&first), &r(None, 10.0)).unwrap();
         assert!(moved.hit(10.5, 0.5));
         assert!(!moved.hit(0.5, 0.5));
-        assert!(Mask::update(None, r(None, 0.0)).is_err());
+        assert!(Mask::update(None, &r(None, 0.0)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod regions_tests {
+    use super::*;
+
+    // 8x1 masks: "gA==" = pixel 0 opaque, "AQ==" = pixel 7 opaque.
+    fn r(id: &str, x: f64, mask: Option<&str>) -> HitRegion {
+        HitRegion { id: id.into(), x, y: 0.0, scale: 1.0, mirrored: false, mask_w: 8, mask_h: 1, mask: mask.map(Into::into) }
+    }
+
+    #[test]
+    fn any_region_hits() {
+        let mut rs = Regions::default();
+        rs.replace(&[r("cat", 0.0, Some("gA==")), r("yarn", 100.0, Some("AQ=="))]).unwrap();
+        assert!(rs.hit(0.5, 0.5)); // cat pixel 0
+        assert!(rs.hit(107.5, 0.5)); // yarn pixel 7
+        assert!(!rs.hit(100.5, 0.5)); // yarn pixel 0 is transparent
+        assert!(!rs.hit(50.0, 0.5));
+    }
+
+    #[test]
+    fn replace_keeps_masks_per_id_and_drops_missing_ids() {
+        let mut rs = Regions::default();
+        rs.replace(&[r("cat", 0.0, Some("gA==")), r("yarn", 100.0, Some("AQ=="))]).unwrap();
+        // Cat moves without resending its mask; yarn is gone.
+        rs.replace(&[r("cat", 10.0, None)]).unwrap();
+        assert!(rs.hit(10.5, 0.5));
+        assert!(!rs.hit(0.5, 0.5));
+        assert!(!rs.hit(107.5, 0.5));
+        // A new id must send its mask.
+        assert!(rs.replace(&[r("box", 0.0, None)]).is_err());
+    }
+
+    #[test]
+    fn failed_replace_leaves_previous_set() {
+        let mut rs = Regions::default();
+        rs.replace(&[r("cat", 0.0, Some("gA=="))]).unwrap();
+        assert!(rs.replace(&[r("cat", 50.0, None), r("bad", 0.0, Some("!!"))]).is_err());
+        assert!(rs.hit(0.5, 0.5));
+        assert!(!rs.hit(50.5, 0.5));
     }
 }

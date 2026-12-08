@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "enables the default permissions",
+  "description": "Overlays (one per monitor), settings and the dev viewer: core APIs incl. events (listen/emit/emit_to).",
   "windows": [
-    "overlay",
+    "overlay-*",
+    "settings",
     "viewer"
   ],
   "permissions": [

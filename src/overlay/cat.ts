@@ -1,0 +1,236 @@
+// The cat's body: position, facing, eased walking, parabolic jumps, falls, plus the pose player.
+// Implements CatApi for behaviors. Geometry: global logical px; (x, y) = feet point (cell centerX, baselineY).
+import type { CatApi, Gait, Platform, Wait } from "./brain";
+import { STRIDE, eventFrame, type Clip } from "./clips";
+import type { Activity } from "./needs";
+import { Player } from "./player";
+
+const SPEED_JITTER = 0.15; // each walk picks its cruise speed within +-15%
+const ACCEL_S: Record<Gait, number> = { walk: 0.45, run: 0.35, zoomies: 0.25 }; // seconds to cruise speed (and to brake)
+const MIN_SPEED_ART = 12; // art px/s, so braking always arrives
+const TURN_PAUSE_MS: [number, number] = [250, 550];
+const GRAVITY_ART = 2600; // art px/s^2
+const HOP_APEX_ART = 28; // apex height above the higher end of a jump
+const POSE_TIMEOUT_MS = 20_000; // a behavior never hangs on a pose that cannot be reached
+
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+const SLEEPY = new Set(["sleep", "lie_down_to_sleep"]);
+const PLAY = new Set(["zoomies", "tail_chase", "dizzy", "jump", "pounce", "stalk", "bat_cursor", "sit_swat"]);
+
+interface Move { target: number; gait: Gait; v: number; vmax: number; dist: number; stride: number }
+interface Air { vx: number; vy: number; vy0: number }
+
+export class Cat implements CatApi {
+  x = 0;
+  y = 0;
+  mirrored = false;
+  unit = 0.5; // logical px per art px (zoom / monitor scale factor), set by main
+  speedFactor = 1; // settings.speed x tiredness, set by main
+  platform: Platform | null = null; // what the feet stand on (world.ts), set by main every step
+  readonly player: Player<Clip>;
+  readonly listeners: ((event: string, clip: Clip) => void)[] = []; // frame events (M3: swat_hit...)
+  onUngrounded = () => {}; // the platform vanished or dropped below the feet
+
+  private move: Move | null = null;
+  private turn: { ms: number; left: boolean } | null = null;
+  private jump: { tx: number; ty: number } | null = null; // planned or in flight
+  private air: Air | null = null;
+  private landing = false;
+
+  constructor(private lib: ReadonlyMap<string, Clip>) {
+    this.player = new Player(lib, "idle");
+    this.player.onEvent = (name, clip) => {
+      if (name === "take_off") this.takeOff();
+      for (const l of this.listeners) l(name, clip);
+    };
+  }
+
+  get pose() {
+    return this.player.clip.id;
+  }
+  get grounded() {
+    return !this.air && !this.jump;
+  }
+  get moving() {
+    return !!(this.move || this.air);
+  }
+  get range(): [number, number] {
+    const ch = this.player.clip.ch;
+    const p = this.platform;
+    if (!p) return [this.x, this.x];
+    const lo = p.x0 + ch.centerX * this.unit;
+    const hi = p.x1 - (ch.frameWidth - ch.centerX) * this.unit;
+    return lo <= hi ? [lo, hi] : [(p.x0 + p.x1) / 2, (p.x0 + p.x1) / 2];
+  }
+  activity(): Activity {
+    const id = this.pose;
+    if (SLEEPY.has(id)) return "sleep";
+    if (PLAY.has(id)) return "play";
+    if (id === "run") return "run";
+    if (id === "walk") return "walk";
+    return "rest";
+  }
+
+  // ---------- CatApi ----------
+  wait = (ms: number): Wait => ({ ms });
+
+  goTo(id: string): Wait {
+    this.move = null;
+    if (!this.air) this.player.manual = false;
+    return this.player.goTo(id) ? { until: () => this.player.at(id), ms: POSE_TIMEOUT_MS } : {};
+  }
+
+  face(left: boolean): Wait {
+    if (left === this.mirrored && !this.turn) return {};
+    this.turn = { ms: rand(...TURN_PAUSE_MS), left };
+    return { until: () => !this.turn, ms: POSE_TIMEOUT_MS };
+  }
+
+  walkTo(x: number, gait: Gait = "walk"): Wait {
+    const clip = this.lib.get(gait);
+    if (!clip || !this.grounded) return {};
+    const [lo, hi] = this.range;
+    let target = Math.min(hi, Math.max(lo, x));
+    const dir = Math.sign(target - this.x);
+    if (Math.abs(target - this.x) < 1) return {};
+    // Whole gait cycles when there is room, so the walk ends on gaitFrame and hands over cleanly to idle.
+    const stride = STRIDE[gait]! * this.unit;
+    const cycle = stride * clip.frames.length;
+    let d = Math.max(1, Math.round(Math.abs(target - this.x) / cycle)) * cycle;
+    while (d > cycle && (this.x + dir * d < lo || this.x + dir * d > hi)) d -= cycle;
+    if (this.x + dir * d >= lo && this.x + dir * d <= hi) target = this.x + dir * d;
+    // Cruise speed = the clip's nominal fps times its stride: the art plays at its authored pace.
+    const vmax = stride * (1000 / clip.durations[0]!) * rand(1 - SPEED_JITTER, 1 + SPEED_JITTER) * this.speedFactor;
+    this.move = { target, gait, v: 0, vmax, dist: clip.gaitFrame * stride, stride };
+    this.jump = null;
+    if (target < this.x !== this.mirrored) {
+      this.player.goTo("idle"); // stop, pause, then turn around
+      this.turn = { ms: rand(...TURN_PAUSE_MS), left: target < this.x };
+    } else this.player.goTo(gait);
+    return { until: () => !this.move, ms: 120_000 };
+  }
+
+  hop(dx: number, dy = 0): Wait {
+    if (!this.grounded) return {};
+    const [lo, hi] = this.range;
+    this.move = null;
+    this.jump = { tx: Math.min(hi, Math.max(lo, this.x + dx)), ty: this.y + dy };
+    if (!this.player.goTo("jump")) this.jump = null;
+    return { until: () => !this.jump, ms: 10_000 };
+  }
+
+  // ---------- control from main / interrupts ----------
+  /** A higher-priority interrupt: drop motion and leave the current one-shot now (physics continue). */
+  preempt() {
+    this.move = null;
+    this.turn = null;
+    if (!this.air) {
+      this.jump = null;
+      this.landing = false;
+    }
+    this.player.preempt();
+  }
+
+  /** Platform gone: fall with gravity from the current spot, land on whatever is below. */
+  fall() {
+    if (this.air) return;
+    this.move = null;
+    this.turn = null;
+    this.jump = { tx: this.x, ty: Infinity };
+    const land = eventFrame(this.lib.get("jump")!, "land");
+    this.player.force("jump", Math.max(0, land - 1));
+    this.player.manual = true;
+    this.air = { vx: 0, vy: 0, vy0: 0 };
+  }
+
+  /** Advances body + pose; returns ms until the next needed update (0 = every display frame). */
+  update(dt: number): number {
+    const s = Math.min(dt, 100) / 1000; // a suspended window must not teleport the cat
+    const p = this.player;
+    if (this.air) return this.fly(dt, s);
+    if (this.landing && p.done) {
+      this.landing = false;
+      this.jump = null;
+      p.goTo("idle");
+    }
+    let next = Infinity;
+    if (this.turn && p.settled()) {
+      this.turn.ms -= dt;
+      if (this.turn.ms <= 0) {
+        this.mirrored = this.turn.left;
+        this.turn = null;
+        if (this.move) p.goTo(this.move.gait);
+      } else next = this.turn.ms;
+    }
+    const m = this.move;
+    if (m && !this.turn && p.clip.id === m.gait) {
+      const rem = Math.abs(m.target - this.x);
+      const accel = m.vmax / ACCEL_S[m.gait];
+      // ease-in (bounded acceleration) and ease-out (brake so we stop exactly on target)
+      m.v = Math.max(MIN_SPEED_ART * this.unit, Math.min(m.vmax, m.v + accel * s, Math.sqrt(2 * accel * rem)));
+      const step = Math.min(rem, m.v * s);
+      this.x += Math.sign(m.target - this.x) * step;
+      m.dist += step;
+      p.manual = true;
+      p.update(dt);
+      // Frame tied to distance travelled, not time: no foot sliding at any speed.
+      p.setFrame(Math.floor(m.dist / m.stride + 1e-6) % p.clip.durations.length);
+      if (rem - step < 0.01) {
+        this.move = null;
+        p.manual = false;
+        p.goTo("idle");
+      }
+      next = 0;
+    } else next = Math.min(next, p.update(dt));
+    // Ground following: ride a rising platform, fall when it drops away or vanishes.
+    const gy = this.platform?.y;
+    if (!this.jump) {
+      if (gy === undefined || gy > this.y + 1) this.onUngrounded();
+      else if (gy < this.y) this.y = gy;
+    }
+    return next;
+  }
+
+  private takeOff() {
+    if (this.air) return;
+    const plan = this.jump ?? { tx: this.x + (this.mirrored ? -30 : 30) * this.unit, ty: this.y };
+    this.jump = plan;
+    const g = GRAVITY_ART * this.unit;
+    const apex = Math.min(this.y, plan.ty) - HOP_APEX_ART * this.unit;
+    const vy0 = Math.sqrt(2 * g * (this.y - apex));
+    const t = vy0 / g + Math.sqrt((2 * (plan.ty - apex)) / g);
+    this.air = { vx: (plan.tx - this.x) / t, vy: -vy0, vy0 };
+    if (plan.tx !== this.x) this.mirrored = plan.tx < this.x;
+    this.player.manual = true;
+  }
+
+  private fly(dt: number, s: number): number {
+    const a = this.air!;
+    const p = this.player;
+    a.vy += GRAVITY_ART * this.unit * s;
+    this.x += a.vx * s;
+    this.y += a.vy * s;
+    const [lo, hi] = this.range;
+    this.x = Math.min(hi, Math.max(lo, this.x));
+    p.update(dt);
+    const takeOff = Math.max(0, eventFrame(p.clip, "take_off"));
+    const land = eventFrame(p.clip, "land");
+    const gy = this.platform?.y;
+    if (gy !== undefined && a.vy > 0 && this.y >= gy) {
+      // Touchdown: the physics fire the `land` frame (and its squash), then the clip plays out.
+      this.y = gy;
+      this.air = null;
+      this.landing = true;
+      p.manual = false;
+      if (land >= 0) p.setFrame(land);
+      return 0;
+    }
+    if (land > takeOff) {
+      // Airborne frames take_off..land-1 follow the arc: rising, apex, falling.
+      const k = land - takeOff;
+      const frac = a.vy0 ? Math.min(0.999, Math.max(0, (a.vy / a.vy0 + 1) / 2)) : 0.999;
+      p.setFrame(takeOff + Math.floor(frac * k));
+    }
+    return 0;
+  }
+}

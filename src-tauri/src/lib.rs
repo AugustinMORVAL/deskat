@@ -1,115 +1,66 @@
+//! Backend side of the IPC contract v2 (src/types/ipc.ts).
+
 mod hit;
 mod platform;
+mod store;
+mod tray;
 
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use hit::{HitRegion, Mask};
-use platform::{Monitor, Native, PlatformAdapter, Rect};
+use hit::{HitRegion, Regions};
+use platform::{Monitor, Native, PermissionKind, PermissionState, PlatformAdapter, Rect, WindowInfo};
 
-/// Mirror of `OverlayInfo` in src/types/ipc.ts.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MonitorInfo {
-    frame: Rect,
-    work_area: Rect,
-    scale_factor: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct OverlayInfo {
-    monitor: MonitorInfo,
-    ground_y: f64,
-}
+const CAPTURE_MAX: Duration = Duration::from_secs(10 * 60);
 
 struct Overlay {
-    info: OverlayInfo,
-    /// Global top-left of the overlay window (logical points).
-    origin: (f64, f64),
-    region: Option<Mask>,
+    label: String,
+    frame: Rect,
+    win: WebviewWindow,
+    /// Current click-through state is the inverse of this.
+    clickable: bool,
 }
 
-type SharedOverlay = Arc<Mutex<Overlay>>;
-
-// ponytail: overlay = primary screen only (M1); one overlay per monitor in M4.
-fn overlay_monitor(p: &impl PlatformAdapter) -> Option<Monitor> {
-    p.monitors().into_iter().find(|m| m.primary)
+#[derive(Default)]
+struct Hit {
+    regions: Regions,
+    capture_until: Option<Instant>,
 }
 
-fn info_for(m: &Monitor) -> OverlayInfo {
-    let (f, wa) = (m.frame, m.work_area);
-    let work = Rect { x: wa.x - f.x, y: wa.y - f.y, w: wa.w, h: wa.h };
-    // Bottom inset of the work area = Dock at the bottom (the top inset is the menu bar).
-    let dock_bottom = f.h - (work.y + work.h) > 0.0;
-    OverlayInfo {
-        monitor: MonitorInfo { frame: Rect { x: 0.0, y: 0.0, w: f.w, h: f.h }, work_area: work, scale_factor: m.scale_factor },
-        ground_y: if dock_bottom { work.y + work.h } else { f.h },
+/// Shared backend state (`app.state::<Backend>()`).
+#[derive(Default)]
+struct Backend {
+    monitors: Mutex<Vec<Monitor>>,
+    overlays: Mutex<Vec<Overlay>>,
+    hit: Mutex<Hit>,
+    paused: AtomicBool,
+    quit_ready: AtomicBool,
+    /// Re-send "world" on the next tick even if unchanged (new primary overlay, unpause).
+    world_dirty: AtomicBool,
+}
+
+impl Backend {
+    fn primary_label(&self) -> Option<String> {
+        self.monitors.lock().unwrap().iter().find(|m| m.primary).map(|m| overlay_label(&m.id))
     }
 }
 
-#[tauri::command]
-fn overlay_info(state: tauri::State<SharedOverlay>) -> OverlayInfo {
-    state.lock().unwrap().info.clone()
+fn overlay_label(monitor_id: &str) -> String {
+    format!("overlay-{monitor_id}")
 }
 
-#[tauri::command]
-fn set_hit_region(state: tauri::State<SharedOverlay>, region: Option<HitRegion>) -> Result<(), String> {
-    let mut s = state.lock().unwrap();
-    s.region = match region {
-        Some(r) => Some(Mask::update(s.region.take(), r)?),
-        None => None,
-    };
-    Ok(())
-}
-
-/// Main thread only. Re-reads screen geometry; resizes the overlay and emits "overlay-changed" if it moved.
-fn refresh_geometry(app: &tauri::AppHandle, win: &WebviewWindow, state: &SharedOverlay) {
-    let Some(m) = overlay_monitor(&Native) else { return };
-    let info = info_for(&m);
-    let origin = (m.frame.x, m.frame.y);
-    {
-        let mut s = state.lock().unwrap();
-        if s.info == info && s.origin == origin {
-            return;
-        }
-        s.info = info.clone();
-        s.origin = origin;
+/// Emits to the overlay of the primary monitor (the one running the simulation).
+fn emit_primary<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) {
+    if let Some(label) = app.state::<Backend>().primary_label() {
+        let _ = app.emit_to(label.as_str(), event, payload);
     }
-    let _ = win.set_position(LogicalPosition::new(m.frame.x, m.frame.y));
-    let _ = win.set_size(LogicalSize::new(m.frame.w, m.frame.h));
-    let _ = app.emit("overlay-changed", info);
 }
 
-/// §2 rule 4: ~60 Hz cursor poll vs the current mask; toggles click-through only on change.
-/// Every 60th tick, checks screen geometry on the main thread (Dock/resolution changes).
-fn spawn_poller(app: tauri::AppHandle, win: WebviewWindow, state: SharedOverlay) {
-    std::thread::spawn(move || {
-        let p = Native;
-        let mut clickable = false; // window starts click-through
-        let mut tick: u32 = 0;
-        loop {
-            std::thread::sleep(Duration::from_millis(16));
-            let (cx, cy) = p.cursor_position();
-            let hit = {
-                let s = state.lock().unwrap();
-                s.region.as_ref().is_some_and(|m| m.hit(cx - s.origin.0, cy - s.origin.1))
-            };
-            if hit != clickable {
-                clickable = hit;
-                let _ = p.set_click_through(&win, !hit);
-            }
-            tick = tick.wrapping_add(1);
-            if tick.is_multiple_of(60) {
-                let (app2, win2, state2) = (app.clone(), win.clone(), state.clone());
-                let _ = app.run_on_main_thread(move || refresh_geometry(&app2, &win2, &state2));
-            }
-        }
-    });
-}
+// ---------- overlay windows ----------
 
 #[cfg(target_os = "macos")]
 tauri_nspanel::tauri_panel! {
@@ -125,9 +76,9 @@ tauri_nspanel::tauri_panel! {
 /// §2 rules 1 and 3 on macOS: swap the NSWindow for a non-activating NSPanel so clicking the
 /// cat never activates desKat or takes key focus, and pin it to every Space.
 #[cfg(target_os = "macos")]
-fn make_panel(win: &WebviewWindow) -> tauri::Result<()> {
-    use tauri_nspanel::WebviewWindowExt;
+fn make_panel(win: &WebviewWindow, show: bool) -> tauri::Result<()> {
     use tauri_nspanel::objc2_app_kit::{NSWindowCollectionBehavior as B, NSWindowStyleMask};
+    use tauri_nspanel::WebviewWindowExt;
 
     let panel = win.to_panel::<OverlayPanel>()?;
     panel
@@ -135,8 +86,277 @@ fn make_panel(win: &WebviewWindow) -> tauri::Result<()> {
         .map_err(|e| tauri::Error::Io(std::io::Error::other(format!("{e:?}"))))?;
     panel.set_collection_behavior(B::CanJoinAllSpaces | B::Stationary | B::IgnoresCycle);
     panel.set_has_shadow(false);
-    panel.show(); // orderFrontRegardless: visible without activating
+    if show {
+        panel.show(); // orderFrontRegardless: visible without activating
+    }
     Ok(())
+}
+
+fn create_overlay(app: &AppHandle, m: &Monitor, show: bool) -> tauri::Result<WebviewWindow> {
+    let win = WebviewWindowBuilder::new(app, overlay_label(&m.id), WebviewUrl::App("index.html".into()))
+        .title("desKat")
+        .position(m.frame.x, m.frame.y)
+        .inner_size(m.frame.w, m.frame.h)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .resizable(false)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()?;
+    Native.set_click_through(&win, true)?;
+    #[cfg(target_os = "macos")]
+    make_panel(&win, show)?;
+    #[cfg(not(target_os = "macos"))]
+    if show {
+        win.show()?;
+    }
+    Ok(win)
+}
+
+fn destroy_overlay(app: &AppHandle, o: Overlay) {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_nspanel::ManagerExt;
+        // Restore the NSWindow class first so Tauri can release it normally.
+        if let Some(w) = app.get_webview_panel(&o.label).ok().and_then(|p| p.to_window()) {
+            let _ = w.destroy();
+            return;
+        }
+    }
+    let _ = app;
+    let _ = o.win.destroy();
+}
+
+fn show_overlays(app: &AppHandle, show: bool) {
+    let st = app.state::<Backend>();
+    for o in st.overlays.lock().unwrap().iter() {
+        #[cfg(target_os = "macos")]
+        {
+            use tauri_nspanel::ManagerExt;
+            if let Ok(p) = app.get_webview_panel(&o.label) {
+                if show { p.show() } else { p.hide() }
+                continue;
+            }
+        }
+        let _ = if show { o.win.show() } else { o.win.hide() };
+    }
+}
+
+/// Main thread only. Re-reads the screens; creates/destroys/repositions overlays and emits
+/// "monitors-changed" when anything differs.
+fn refresh_monitors(app: &AppHandle) {
+    let mons = Native.monitors();
+    let st = app.state::<Backend>();
+    if mons.is_empty() || *st.monitors.lock().unwrap() == mons {
+        return;
+    }
+    let show = !st.paused.load(Relaxed);
+    let mut gone = Vec::new();
+    {
+        let mut ovs = st.overlays.lock().unwrap();
+        let mut i = 0;
+        while i < ovs.len() {
+            match mons.iter().find(|m| overlay_label(&m.id) == ovs[i].label) {
+                Some(m) => {
+                    if ovs[i].frame != m.frame {
+                        let w = &ovs[i].win;
+                        let _ = w.set_position(LogicalPosition::new(m.frame.x, m.frame.y));
+                        let _ = w.set_size(LogicalSize::new(m.frame.w, m.frame.h));
+                        ovs[i].frame = m.frame;
+                    }
+                    i += 1;
+                }
+                None => gone.push(ovs.swap_remove(i)),
+            }
+        }
+    }
+    for o in gone {
+        destroy_overlay(app, o);
+    }
+    for m in &mons {
+        let label = overlay_label(&m.id);
+        if st.overlays.lock().unwrap().iter().any(|o| o.label == label) {
+            continue;
+        }
+        match create_overlay(app, m, show) {
+            Ok(win) => st.overlays.lock().unwrap().push(Overlay { label, frame: m.frame, win, clickable: false }),
+            Err(e) => eprintln!("deskat: overlay for monitor {} failed: {e}", m.id),
+        }
+    }
+    *st.monitors.lock().unwrap() = mons.clone();
+    st.world_dirty.store(true, Relaxed);
+    let _ = app.emit("monitors-changed", mons);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+struct CursorPos {
+    x: f64,
+    y: f64,
+}
+
+/// §2 rule 4: ~60 Hz cursor poll. Per overlay: interactive iff the cursor is inside it and over
+/// an opaque region pixel (or capture is on); click-through toggled only on change. Also emits
+/// "cursor" when it moved, and checks the screens once a second on the main thread.
+fn spawn_poller(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("deskat-poll".into())
+        .spawn(move || {
+            let p = Native;
+            let st = app.state::<Backend>();
+            let mut last = (f64::NAN, f64::NAN);
+            let mut tick: u32 = 0;
+            loop {
+                std::thread::sleep(Duration::from_millis(16));
+                tick = tick.wrapping_add(1);
+                if tick.is_multiple_of(60) {
+                    let a = app.clone();
+                    let _ = app.run_on_main_thread(move || refresh_monitors(&a));
+                }
+                if st.paused.load(Relaxed) {
+                    continue;
+                }
+                let (cx, cy) = p.cursor_position();
+                if (cx, cy) != last {
+                    last = (cx, cy);
+                    emit_primary(&app, "cursor", CursorPos { x: cx, y: cy });
+                }
+                let active = {
+                    let mut h = st.hit.lock().unwrap();
+                    if h.capture_until.is_some_and(|t| Instant::now() >= t) {
+                        h.capture_until = None;
+                    }
+                    h.capture_until.is_some() || h.regions.hit(cx, cy)
+                };
+                // Window setters only post to the event loop (never block), so calling them under
+                // the lock cannot deadlock with the main thread.
+                for o in st.overlays.lock().unwrap().iter_mut() {
+                    let want = active && o.frame.contains(cx, cy);
+                    if want != o.clickable {
+                        o.clickable = want;
+                        let _ = p.set_click_through(&o.win, !want);
+                    }
+                }
+            }
+        })
+        .expect("spawn poller");
+}
+
+// ---------- world + input activity ----------
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorldSnapshot {
+    windows: Vec<WindowInfo>,
+    windows_permission: PermissionState,
+    full_screen_monitors: Vec<String>,
+    meeting: bool,
+}
+
+/// ~4 Hz world refresh off the main thread ("world" only when changed), 1 Hz camera/mic and
+/// "input-activity".
+fn spawn_world(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("deskat-world".into())
+        .spawn(move || {
+            let p = Native;
+            let st = app.state::<Backend>();
+            let mut last: Option<WorldSnapshot> = None;
+            let mut meeting = false;
+            let mut tick: u32 = 0;
+            loop {
+                std::thread::sleep(Duration::from_millis(250));
+                let second = tick.is_multiple_of(4);
+                tick = tick.wrapping_add(1);
+                let paused = st.paused.load(Relaxed);
+                if second {
+                    let activity = p.input_activity(); // also resets the counters
+                    if let (Some(a), false) = (activity, paused) {
+                        emit_primary(&app, "input-activity", a);
+                    }
+                }
+                if paused {
+                    continue;
+                }
+                if second {
+                    meeting = p.camera_or_mic_in_use();
+                }
+                let monitors = st.monitors.lock().unwrap().clone();
+                // The window list needs no permission for bounds/owner (see macos.rs), so
+                // "granted" means "the OS gave us the list".
+                let (mut windows, windows_permission) = match p.list_windows() {
+                    Some(w) => (w, PermissionState::Granted),
+                    None => (Vec::new(), PermissionState::Denied),
+                };
+                let full_screen_monitors = platform::mark_full_screen(&mut windows, &monitors);
+                let snap = WorldSnapshot { windows, windows_permission, full_screen_monitors, meeting };
+                if st.world_dirty.swap(false, Relaxed) || last.as_ref() != Some(&snap) {
+                    emit_primary(&app, "world", &snap);
+                    last = Some(snap);
+                }
+            }
+        })
+        .expect("spawn world");
+}
+
+// ---------- commands ----------
+
+#[derive(Serialize)]
+struct OverlayInfo {
+    monitor: Monitor,
+    monitors: Vec<Monitor>,
+}
+
+#[tauri::command]
+fn overlay_info(window: WebviewWindow, st: tauri::State<Backend>) -> Result<OverlayInfo, String> {
+    let monitors = st.monitors.lock().unwrap().clone();
+    let monitor = monitors
+        .iter()
+        .find(|m| overlay_label(&m.id) == window.label())
+        .cloned()
+        .ok_or_else(|| format!("{} is not an overlay window", window.label()))?;
+    if monitor.primary {
+        st.world_dirty.store(true, Relaxed); // its listeners are up now: send the world again
+    }
+    Ok(OverlayInfo { monitor, monitors })
+}
+
+#[tauri::command]
+fn set_hit_regions(st: tauri::State<Backend>, regions: Vec<HitRegion>) -> Result<(), String> {
+    st.hit.lock().unwrap().regions.replace(&regions)
+}
+
+#[tauri::command]
+fn set_capture(st: tauri::State<Backend>, on: bool) {
+    st.hit.lock().unwrap().capture_until = on.then(|| Instant::now() + CAPTURE_MAX);
+}
+
+#[tauri::command]
+fn permissions() -> std::collections::HashMap<PermissionKind, PermissionState> {
+    [PermissionKind::ScreenRecording, PermissionKind::Accessibility, PermissionKind::InputMonitoring]
+        .into_iter()
+        .map(|k| (k, Native.permission_status(k)))
+        .collect()
+}
+
+#[tauri::command]
+fn request_permission(kind: PermissionKind) -> PermissionState {
+    Native.request_permission(kind)
+}
+
+#[tauri::command]
+fn open_permission_settings(kind: PermissionKind) {
+    Native.open_permission_settings(kind);
+}
+
+#[tauri::command]
+fn ready_to_quit(st: tauri::State<Backend>) {
+    st.quit_ready.store(true, Relaxed);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -145,42 +365,36 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_nspanel::init());
     builder
-        .invoke_handler(tauri::generate_handler![overlay_info, set_hit_region])
+        .plugin(tauri_plugin_autostart::Builder::new().macos_launcher(tauri_plugin_autostart::MacosLauncher::LaunchAgent).build())
+        .manage(Backend::default())
+        .invoke_handler(tauri::generate_handler![
+            overlay_info,
+            set_hit_regions,
+            set_capture,
+            permissions,
+            request_permission,
+            open_permission_settings,
+            ready_to_quit,
+            tray::set_menu_state,
+            store::load_state,
+            store::save_state,
+            store::load_settings,
+            store::save_settings,
+            store::reset_state,
+        ])
         .setup(|app| {
             // §2 rule 2: no Dock icon, no Cmd-Tab entry.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            let m = overlay_monitor(&Native).ok_or("no monitor found")?;
-            let win = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("index.html".into()))
-                .title("desKat")
-                .position(m.frame.x, m.frame.y)
-                .inner_size(m.frame.w, m.frame.h)
-                .transparent(true)
-                .decorations(false)
-                .shadow(false)
-                .always_on_top(true)
-                .visible_on_all_workspaces(true)
-                .resizable(false)
-                .skip_taskbar(true)
-                .focused(false)
-                .focusable(false)
-                .accept_first_mouse(true)
-                .visible(false)
-                .build()?;
-            Native.set_click_through(&win, true)?;
-            #[cfg(target_os = "macos")]
-            make_panel(&win)?;
-            #[cfg(not(target_os = "macos"))]
-            win.show()?;
-
-            let state: SharedOverlay = Arc::new(Mutex::new(Overlay {
-                info: info_for(&m),
-                origin: (m.frame.x, m.frame.y),
-                region: None,
-            }));
-            app.manage(state.clone());
-            spawn_poller(app.handle().clone(), win, state);
+            let handle = app.handle().clone();
+            refresh_monitors(&handle); // setup runs on the main thread
+            if app.state::<Backend>().overlays.lock().unwrap().is_empty() {
+                return Err("no monitor found".into());
+            }
+            tray::build(&handle)?;
+            spawn_poller(handle.clone());
+            spawn_world(handle);
 
             // Dev only: the M0 animation viewer as a normal window.
             #[cfg(debug_assertions)]
@@ -194,27 +408,4 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn monitor(work_area: Rect) -> Monitor {
-        Monitor { frame: Rect { x: 0.0, y: 0.0, w: 1512.0, h: 982.0 }, work_area, scale_factor: 2.0, primary: true }
-    }
-
-    #[test]
-    fn ground_is_dock_top_when_dock_at_bottom() {
-        // Menu bar 33, Dock 70 at the bottom.
-        let i = info_for(&monitor(Rect { x: 0.0, y: 33.0, w: 1512.0, h: 879.0 }));
-        assert_eq!(i.ground_y, 912.0);
-        assert_eq!(i.monitor.work_area, Rect { x: 0.0, y: 33.0, w: 1512.0, h: 879.0 });
-    }
-
-    #[test]
-    fn ground_is_screen_bottom_when_dock_on_side() {
-        let i = info_for(&monitor(Rect { x: 70.0, y: 33.0, w: 1442.0, h: 949.0 }));
-        assert_eq!(i.ground_y, 982.0);
-    }
 }

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>desKat Settings</title>
+    <link rel="stylesheet" href="/src/settings/settings.css" />
+  </head>
+  <body>
+    <main>
+      <section>
+        <h2>Cat</h2>
+        <div class="group">
+          <div class="row">
+            <span>Size</span>
+            <div class="seg" role="radiogroup" aria-label="Size">
+              <label><input type="radio" name="zoom" value="1" />1x</label>
+              <label><input type="radio" name="zoom" value="2" />2x</label>
+              <label><input type="radio" name="zoom" value="3" />3x</label>
+            </div>
+          </div>
+          <div class="row">
+            <label for="speed">Movement speed</label>
+            <span class="slider"><input id="speed" type="range" data-path="speed" min="0.5" max="2" step="0.05" /><output data-for="speed"></output></span>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Personality</h2>
+        <div class="group">
+          <div class="row"><label for="t-lazy">Lazy</label><span class="slider"><input id="t-lazy" type="range" data-path="traits.lazy" min="0" max="1" step="0.05" /><output data-for="traits.lazy"></output></span></div>
+          <div class="row"><label for="t-curious">Curious</label><span class="slider"><input id="t-curious" type="range" data-path="traits.curious" min="0" max="1" step="0.05" /><output data-for="traits.curious"></output></span></div>
+          <div class="row"><label for="t-clingy">Clingy</label><span class="slider"><input id="t-clingy" type="range" data-path="traits.clingy" min="0" max="1" step="0.05" /><output data-for="traits.clingy"></output></span></div>
+          <div class="row"><label for="t-chaotic">Chaotic</label><span class="slider"><input id="t-chaotic" type="range" data-path="traits.chaotic" min="0" max="1" step="0.05" /><output data-for="traits.chaotic"></output></span></div>
+          <div class="row buttons" id="presets"><button id="reroll" title="Random traits">Re-roll</button></div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Behavior</h2>
+        <div class="group grid">
+          <label class="row"><span>Needs</span><input type="checkbox" class="switch" data-path="needsEnabled" /></label>
+          <label class="row"><span>Cursor games</span><input type="checkbox" class="switch" data-path="features.cursorGames" /></label>
+          <label class="row"><span>Window walking</span><input type="checkbox" class="switch" data-path="features.windowWalking" /></label>
+          <label class="row"><span>Typing reactions</span><input type="checkbox" class="switch" data-path="features.typingReactions" /></label>
+          <label class="row"><span>Multi-monitor</span><input type="checkbox" class="switch" data-path="features.multiMonitor" /></label>
+          <label class="row"><span>Knick-knacks</span><input type="checkbox" class="switch" data-path="features.knickKnacks" /></label>
+        </div>
+      </section>
+
+      <section>
+        <h2>Sound</h2>
+        <div class="group">
+          <div class="row">
+            <label class="inline"><input type="checkbox" class="switch" data-path="sound.enabled" />Sound</label>
+            <span class="slider"><input id="volume" type="range" data-path="sound.volume" min="0" max="1" step="0.05" aria-label="Volume" /><output data-for="sound.volume"></output></span>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Permissions</h2>
+        <div class="group" id="perms">
+          <div class="row perm" data-kind="screenRecording">
+            <span><span class="dot"></span>Screen Recording<small>Walking on windows. Without it: Dock and screen bottoms only.</small></span>
+            <span class="buttons"><span class="state"></span><button>Open…</button></span>
+          </div>
+          <div class="row perm" data-kind="accessibility">
+            <span><span class="dot"></span>Accessibility<small>Window positions. Without it: Dock and screen bottoms only.</small></span>
+            <span class="buttons"><span class="state"></span><button>Open…</button></span>
+          </div>
+          <div class="row perm" data-kind="inputMonitoring">
+            <span><span class="dot"></span>Input Monitoring<small>Typing reactions (counts only, never keys). Without it: off.</small></span>
+            <span class="buttons"><span class="state"></span><button>Open…</button></span>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="group">
+          <label class="row"><span>Launch at login</span><input type="checkbox" class="switch" data-path="launchAtLogin" /></label>
+          <div class="row" id="reset">
+            <span id="reset-text">Reset cat<small>Forgets needs, mood and memories. Settings are kept.</small></span>
+            <span class="buttons">
+              <button id="reset-ask">Reset…</button>
+              <button id="reset-cancel" hidden>Cancel</button>
+              <button id="reset-go" class="danger" hidden>Reset cat</button>
+            </span>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/settings/main.ts"></script>
+  </body>
+</html>
