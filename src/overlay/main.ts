@@ -10,7 +10,6 @@ import { initM4 } from "./behaviors-m4";
 import { Brain, PRIORITY, type Ctx } from "./brain";
 import { Cat } from "./cat";
 import { buildClips } from "./clips";
-import { coreSettings } from "./core";
 import { host, inTauri } from "./host";
 import { mountInteract } from "./interact";
 import { NEEDS0, NEUTRAL, dayActivity, drift, offline, parseNeeds, type Needs } from "./needs";
@@ -39,7 +38,7 @@ async function runPrimary() {
     userSettings.traits = randomTraits(); // same roll as the settings window's Re-roll
     await host.saveSettings(userSettings);
   }
-  let settings = coreSettings(userSettings); // core: primary monitor only (never written back)
+  let settings = userSettings;
 
   // ---------- assets ----------
   const sprites = await loadSprites();
@@ -56,7 +55,7 @@ async function runPrimary() {
   if (typeof saved.lastSeen === "number") needs = offline(needs, Date.now() - saved.lastSeen);
   let monId = "";
   const place = (x: number, m: MonitorInfo) => {
-    monId = settings.features.multiMonitor ? m.id : world.primary().id;
+    monId = settings.addons.multiMonitor ? m.id : world.primary().id;
     const mon = world.monitor(monId)!;
     cat.unit = settings.zoom / mon.scaleFactor;
     cat.x = Math.min(mon.frame.x + mon.frame.w - ch.centerX * cat.unit, Math.max(mon.frame.x + ch.centerX * cat.unit, x));
@@ -65,6 +64,11 @@ async function runPrimary() {
   const savedMon = typeof saved.pos?.monitorId === "string" ? world.monitor(saved.pos.monitorId) : undefined;
   if (savedMon && typeof saved.pos?.x === "number") place(saved.pos.x, savedMon);
   else place(world.primary().frame.x + world.primary().frame.w / 2, world.primary());
+  // Free flight (a throw) stays on the cat's screen: it bounces off the edges.
+  cat.bounds = () => {
+    const f = (world.monitor(monId) ?? world.primary()).frame;
+    return [f.x + ch.centerX * cat.unit * 0.7, f.x + f.w - ch.centerX * cat.unit * 0.7];
+  };
 
   let lastSave = { t: performance.now(), needs: { ...needs }, monId };
   const save = async () => {
@@ -152,7 +156,7 @@ async function runPrimary() {
     const now = performance.now();
     const dt = now - last;
     last = now;
-    if (!cat.held) monId = settings.features.multiMonitor ? world.monitorAt(cat.x, cat.y - 1).id : world.primary().id; // M4: follows the cat across screens
+    if (!cat.held) monId = settings.addons.multiMonitor ? world.monitorAt(cat.x, cat.y - 1).id : world.primary().id; // M4: follows the cat across screens
     const mon = world.monitor(monId) ?? world.primary();
     cat.unit = settings.zoom / mon.scaleFactor;
     const gliding = m4.beforeStep(now);
@@ -177,13 +181,13 @@ async function runPrimary() {
 
   // ---------- backend events ----------
   host.on<CursorPos>("cursor", (p) => (world.cursor = { x: p.x, y: p.y, t: performance.now() })); // read at brain ticks; no wake
-  const interact = mountInteract({ cat, brain, ctx, renderer, frame: () => info.monitor.frame, settings: () => settings, wake, relocate: () => void (monId = settings.features.multiMonitor ? world.monitorAt(cat.x, cat.y - 1).id : world.primary().id) }); // M3, after the cursor listener above
+  const interact = mountInteract({ cat, brain, ctx, renderer, frame: () => info.monitor.frame, settings: () => settings, wake, relocate: () => void (monId = settings.addons.multiMonitor ? world.monitorAt(cat.x, cat.y - 1).id : world.primary().id) }); // M3, after the cursor listener above
   // Every field applies live: zoom/speed/traits/needs/features are read each step or brain tick
   // (cat.unit, cat.speedFactor, ctx.traits, ctx.needs, world.features), sound in interact.ts.
   host.on<Settings>("settings-changed", (s) => {
     userSettings = withDefaults(s);
-    settings = coreSettings(userSettings);
-    if (!settings.features.multiMonitor && world.monitorAt(cat.x, cat.y - 1).id !== world.primary().id) {
+    settings = userSettings;
+    if (!settings.addons.multiMonitor && world.monitorAt(cat.x, cat.y - 1).id !== world.primary().id) {
       brain.stop();
       place(cat.x, world.primary());
       cat.place(cat.x, cat.y); // drop any motion aimed at the other screen

@@ -14,6 +14,7 @@ use crate::{Backend, emit_primary, show_overlays};
 struct Checks {
     laser: CheckMenuItem<tauri::Wry>,
     pause: CheckMenuItem<tauri::Wry>,
+    toys: [MenuItem<tauri::Wry>; 3], // feed, yarn, box
 }
 
 /// 18x18 cat head, drawn at 2x for Retina. Template image: only alpha matters.
@@ -59,12 +60,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let laser = CheckMenuItem::with_id(app, "laser", "Laser pointer", true, false, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause", true, false, None::<&str>)?;
+    let toys = [item("feed", "Feed")?, item("yarn", "Throw yarn ball")?, item("box", "Bring box")?];
     let menu = Menu::with_items(
         app,
         &[
-            &item("feed", "Feed")?,
-            &item("yarn", "Throw yarn ball")?,
-            &item("box", "Bring box")?,
+            &toys[0],
+            &toys[1],
+            &toys[2],
             &laser,
             &item("summon", "Summon cat")?,
             &item("nap", "Nap now")?,
@@ -75,7 +77,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &item("quit", "Quit desKat")?,
         ],
     )?;
-    app.manage(Checks { laser, pause });
+    app.manage(Checks { laser, pause, toys });
+    let saved = crate::store::load_settings(app.clone()).ok().flatten().unwrap_or_default();
+    apply_addons(app, &saved);
     TrayIconBuilder::with_id("deskat")
         .icon_templated(icon())
         .tooltip("desKat")
@@ -130,6 +134,16 @@ fn set_paused(app: &AppHandle, paused: bool) {
 pub fn set_menu_state(app: AppHandle, laser: bool, paused: bool) {
     let _ = app.state::<Checks>().laser.set_checked(laser);
     set_paused(&app, paused);
+}
+
+/// Add-ons (Settings.addons, off by default): their menu items are greyed out while off.
+pub fn apply_addons(app: &AppHandle, settings: &serde_json::Value) {
+    let on = |k: &str| settings.pointer(&format!("/addons/{k}")).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let c = app.state::<Checks>();
+    for t in &c.toys {
+        let _ = t.set_enabled(on("toys"));
+    }
+    let _ = c.laser.set_enabled(on("laser"));
 }
 
 /// Opens or focuses the settings window. While it is open the app is a Regular app (Dock icon)

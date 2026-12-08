@@ -114,11 +114,16 @@ export interface Settings {
   traits: { lazy: number; curious: number; clingy: number; chaotic: number }; // 0..1
   needsEnabled: boolean;
   features: {
-    cursorGames: boolean;
+    cursorGames: boolean; // swats, chases and stalks the cursor
     windowWalking: boolean;
-    typingReactions: boolean;
-    multiMonitor: boolean;
-    knickKnacks: boolean;
+  };
+  // Extras, all off by default (Settings > Add-ons). Their tray items are greyed out while off.
+  addons: {
+    typing: boolean; // watches you type, naps when you are idle (needs Input Monitoring)
+    laser: boolean; // tray "Laser pointer"
+    toys: boolean; // tray "Feed", "Throw yarn ball", "Bring box"
+    knickKnacks: boolean; // things on window tops to knock off
+    multiMonitor: boolean; // roams every screen (else the primary one)
   };
   sound: { enabled: boolean; volume: number }; // default off, volume 0..1
   launchAtLogin: boolean;

@@ -1,9 +1,9 @@
-// Core mode (src/overlay/core.ts): `pnpm exec tsx scripts/core.check.ts`.
-// (1) every pose change between core animations routes through core animations only, and off ones
-// are refused; (2) walks end on one of the 2 gait frames closest to idle; (3) 2000 brain ticks of the
-// real brain + body + M2/M3 behaviors, with random user interrupts, never select an off behavior nor
-// play an off animation. (M4 behaviors need the browser: their core repoints are covered by (1), the
-// player refuses off animations whoever asks.)
+// The cat's core loop: `pnpm exec tsx scripts/core.check.ts`.
+// (1) every animation reaches every other through the transition graph; (2) walks end on one of the
+// 2 gait frames closest to idle; (3) 2000 brain ticks of the real brain + body + M2/M3 behaviors, with
+// random user interrupts (click, spam, swat, chase, pet, drag and throw, nap, and the laser/typing
+// add-ons): only core animations play, every behavior chains straight into the next (no idle gap), and
+// the main reactions all run.
 import assert from "node:assert/strict";
 import animationsJson from "../src/data/animations.json";
 import { fallBehavior, napNow } from "../src/overlay/behaviors";
@@ -11,14 +11,13 @@ import { M3, m3 } from "../src/overlay/behaviors-m3";
 import { Brain, PRIORITY, behaviors, type Behavior, type Ctx, type Platform } from "../src/overlay/brain";
 import { Cat } from "../src/overlay/cat";
 import type { Clip } from "../src/overlay/clips";
-import { CORE, CORE_ANIMS, OFF_BEHAVIORS, animOn } from "../src/overlay/core";
+import { CORE_ANIMS, animOn } from "../src/overlay/core";
 import { laser } from "../src/overlay/laser";
 import { Player } from "../src/overlay/player";
 import { typing } from "../src/overlay/typing";
 import { world } from "../src/overlay/world";
 import type { AnimationsFile } from "../src/types/assets";
 
-assert.ok(CORE, "core.check covers core mode (CORE = true in src/overlay/core.ts)");
 let T = 0; // simulated clock: behaviors read performance.now()
 Object.defineProperty(performance, "now", { value: () => T, configurable: true });
 
@@ -36,7 +35,6 @@ const lib = new Map<string, Clip>(
     } as unknown as Clip,
   ]),
 );
-for (const id of CORE_ANIMS) assert.ok(lib.has(id), `core animation ${id} missing from animations.json`);
 
 // Every clip any player starts, from anywhere.
 const played = new Set<string>();
@@ -49,10 +47,10 @@ proto.start = function (c) {
   start.call(this, c);
 };
 
-// ---------- 1. pose paths between core animations use core animations only ----------
+// ---------- 1. core poses reach each other through core poses only; switched-off art is refused ----------
+for (const id of CORE_ANIMS) assert.ok(lib.has(id), `core animation ${id} missing from animations.json`);
 for (const a of CORE_ANIMS)
   for (const b of CORE_ANIMS) {
-    played.clear();
     const p = new Player(lib, a);
     played.clear();
     assert.ok(p.goTo(b), `${a} -> ${b} unreachable in core`);
@@ -81,7 +79,7 @@ for (let k = 0; k < 200; k++) {
 }
 assert.equal(ends.size, 2, "both gait frames are used as stop frames");
 
-// ---------- 3. 2000 brain ticks: only core behaviors and animations ----------
+// ---------- 3. 2000 brain ticks with user interrupts: no gaps, every reaction runs ----------
 world.monitors = [{ id: "m", primary: true, frame: { x: 0, y: 0, w: 4000, h: 1000 }, workArea: { x: 0, y: 25, w: 4000, h: 975 }, scaleFactor: 2, groundY: 1000, dock: null }];
 const cat = new Cat(lib);
 [cat.platform, cat.x, cat.y, cat.unit] = [floor, 2000, floor.y, 0.5];
@@ -96,7 +94,7 @@ const brain = new Brain(cat, ctx, (c) => {
   const cur = world.cursor;
   c.cursor = cur ? { x: cur.x, y: cur.y, dist: Math.hypot(cur.x - cat.x, cur.y - cat.y), idleMs: T - cur.t } : null;
   c.activity = cat.activity();
-  typing.steady = rnd() < 0.15;
+  typing.steady = rnd() < 0.15; // add-on behaviors score as if typing reactions were on
   typing.seen = true;
   typing.idleSec = rnd() < 0.05 ? 400 : 0;
 }, () => cat.preempt());
@@ -107,7 +105,12 @@ let dropAt = Infinity;
 let laserOff = Infinity;
 m3.petting = () => T < petUntil;
 const pokes: [Behavior, () => void][] = [
-  [M3.click, () => {}], [M3.spam, () => {}], [M3.bat, () => {}], [M3.startle, () => {}], [M3.track, () => {}], [M3.laserTired, () => {}], [napNow, () => {}],
+  [M3.click, () => {}], [M3.spam, () => {}], [M3.bat, () => {}], [M3.chase, () => {}], [napNow, () => {}],
+  [M3.startle, () => {}], [M3.track, () => {}], [M3.laserTired, () => {}], // add-ons and cursor tracking
+  [M3.laser, () => {
+    laser.on = true;
+    laserOff = T + 20_000;
+  }],
   [M3.pet, () => void (petUntil = T + 3000 + rnd() * 5000)],
   [M3.dragged, () => {
     m3.dragging = true;
@@ -115,12 +118,10 @@ const pokes: [Behavior, () => void][] = [
     cat.y = floor.y - 200;
     dropAt = T + 1500;
   }],
-  [M3.laser, () => {
-    laser.on = true;
-    laserOff = T + 20_000;
-  }],
 ];
 let lastId = "";
+let idleSteps = 0;
+let steps = 0;
 while (ticks < 2000) {
   T += 33;
   if (rnd() < 0.03 || !world.cursor) world.cursor = { x: cat.x + (rnd() - 0.5) * 600, y: floor.y - rnd() * 200, t: T }; // cursor moves now and then
@@ -128,7 +129,7 @@ while (ticks < 2000) {
     dropAt = Infinity;
     m3.dragging = false;
     cat.hold(false);
-    cat.fall();
+    cat.fall((rnd() - 0.5) * 900, -rnd() * 600); // thrown
   }
   if (T > laserOff) [laserOff, laser.on] = [Infinity, false];
   if (laser.on && (!brain.current || brain.current.priority === PRIORITY.AUTO)) brain.interrupt(M3.laser, PRIORITY.USER); // as interact.ts
@@ -142,14 +143,14 @@ while (ticks < 2000) {
   const id = brain.current?.b.id;
   if (id && id !== lastId) ran.set(id, (ran.get(id) ?? 0) + 1);
   lastId = id ?? "";
-  assert.ok(animOn(cat.pose), `off animation playing: ${cat.pose}`);
+  assert.ok(animOn(cat.pose), `switched-off animation playing: ${cat.pose}`);
+  if (!id) idleSteps++;
+  steps++;
 }
-const offRan = [...ran.keys()].filter((id) => OFF_BEHAVIORS.has(id));
-const offPlayed = [...played].filter((id) => !CORE_ANIMS.has(id));
-assert.deepEqual(offRan, [], `off behaviors ran: ${offRan}`);
-assert.deepEqual(offPlayed, [], `off animations played: ${offPlayed}`);
-for (const id of ["wander", "rest", "nap", "click", "pet", "dragged", "laser"]) assert.ok(ran.has(id), `${id} never ran`);
+// The manager's pacing: one behavior hands over to the next in the same update (only the very first
+// steps, before the first selection, may have none).
+assert.ok(idleSteps / steps < 0.001, `no behavior running on ${idleSteps}/${steps} steps`);
+for (const id of ["wander", "rest", "nap", "click", "pet", "dragged", "chase", "laser"]) assert.ok(ran.has(id), `${id} never ran`);
 for (const id of ["walk", "run", "sit", "sleep", "jump", "sit_swat", "groom", "startle", "scruff_dangle", "purr", "stretch"]) assert.ok(played.has(id), `${id} never played`);
-assert.ok(behaviors.some((b) => OFF_BEHAVIORS.has(b.id)), "off behaviors stay registered");
 
 console.log(`core.check ok: ${ticks} ticks, ${(T / 60_000).toFixed(0)} sim min; behaviors ${[...ran].map(([k, v]) => `${k}:${v}`).join(" ")}; played ${[...played].sort().join(",")}`);

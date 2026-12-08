@@ -19,6 +19,9 @@ export interface AnimationDef {
   frames: number; // resolved frame count, must equal the length after applying `source`
   fps?: number; // either fps or durations
   durations?: number[]; // ms per resolved frame, length === frames
+  // Loops only, re-rolled every cycle: frames from..to play with probability p (else skipped), their
+  // durations scaled by a random factor in `scale`. Idle: random hold, blink 80%, look-away 40%.
+  vary?: { from: number; to: number; p?: number; scale?: [number, number] }[];
   playback: "loop" | "one_shot";
   mirrorable: boolean;
   anchor: Anchor;

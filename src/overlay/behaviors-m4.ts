@@ -217,7 +217,7 @@ const summon: Behavior = {
   *run(cat) {
     const cur = world.cursor;
     let m = cur ? world.monitorAt(cur.x, cur.y) : world.primary();
-    if (!settings().features.multiMonitor) m = world.primary();
+    if (!settings().addons.multiMonitor) m = world.primary();
     const here = world.monitorAt(body.x, body.y - 1);
     if (fs(m.id)) m = here; // never onto a full-screen app: comes over on its own screen instead
     const p = curPlat();
@@ -312,7 +312,7 @@ const knockOff: Behavior = {
     yield cat.face(dir < 0);
     yield cat.goTo("sit");
     yield cat.wait(rand(1000, 3500)); // the stare
-    yield cat.goTo("knock_off"); // swat_hit pushes it (listener below)
+    yield cat.goTo(CORE ? "sit_swat" : "knock_off"); // swat_hit pushes it (listener below); core: knock_off is deferred
     yield cat.goTo("sit");
     yield cat.wait(rand(2000, 3500)); // watches it go
   },
@@ -378,7 +378,7 @@ const sitInBox: Behavior = {
     b.busy = true;
     try {
       body.x = b.x;
-      yield cat.goTo("sit_in_box");
+      yield cat.goTo(CORE ? "sit" : "sit_in_box"); // core: sits behind the box's front layer
       yield cat.wait(rand(8000, 25000)); // peeks out, looks around (the row)
       if (n01(c.needs.energy) < 0.7 && chance(0.4 + 0.4 * c.traits.lazy)) {
         yield cat.goTo("sleep"); // a nap in the box: the front layer hides most of the curled cat
@@ -438,7 +438,7 @@ let hidden = false; // napping out of sight: main draws no cat and sends no cat 
 
 /** Nearest monitor the cat may live on that shows no full-screen app. */
 const freeMonitor = () =>
-  (settings().features.multiMonitor ? world.monitors : [world.primary()])
+  (settings().addons.multiMonitor ? world.monitors : [world.primary()])
     .filter((m) => !fs(m.id))
     .sort((a, b) => Math.abs(a.frame.x + a.frame.w / 2 - body.x) - Math.abs(b.frame.x + b.frame.w / 2 - body.x))[0];
 
@@ -632,7 +632,7 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
   return {
     /** Before the platform lookup: glide windows, carry the cat (and its hang) along with its window. */
     beforeStep(now: number): boolean {
-      world.features = settings().features;
+      world.features = { windowWalking: settings().features.windowWalking, multiMonitor: settings().addons.multiMonitor };
       const gliding = world.update(now);
       if (body.held || body.pose === "scruff_dangle") {
         ride = null;
@@ -656,16 +656,16 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
     },
     /** Toys, spawns, the offscreen watchdog; returns ms until the next needed step. */
     step(now: number, dt: number, gliding: boolean): number {
-      const f = settings().features;
+      const f = settings().addons;
       const quiet = guardWork(now);
       if (now > nextKnick) {
         nextKnick = now + rand(3, 9) * MIN;
-        if (!CORE && f.knickKnacks && !quiet && KNICKS.flatMap(live).length < 2) spawnKnick(); // core: knick-knacks deferred
+        if (f.knickKnacks && !quiet && KNICKS.flatMap(live).length < 2) spawnKnick(); // add-on
       }
       if (!f.knickKnacks) for (const k of KNICKS.flatMap(live)) if (!k.knocked) k.expires = Math.min(k.expires, now);
       if (now > nextBox) {
         nextBox = now + rand(20, 45) * MIN;
-        if (!CORE && !one("box") && !quiet && chance(0.5)) spawnBox(); // core: the box is deferred
+        if (f.toys && !one("box") && !quiet && chance(0.5)) spawnBox(); // add-on
       }
       if (now > nextCheck) {
         nextCheck = now + 1000;
@@ -677,7 +677,8 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
     },
     /** Menu actions handled here (feed, yarn, box, summon; "knick" from the debug panel). */
     menu(a: string): boolean {
-      if (CORE && (a === "box" || a === "knick")) return true; // core: deferred, a no-op
+      const on = settings().addons;
+      if ((["feed", "yarn", "box"].includes(a) && !on.toys) || (a === "knick" && !on.knickKnacks)) return true; // add-on off: a no-op
       if (a === "feed") {
         spawnBowl();
         brain.interrupt(eat, PRIORITY.USER);

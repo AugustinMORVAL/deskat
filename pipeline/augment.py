@@ -19,7 +19,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows: no flock; only parallel agents need the lock
+    fcntl = None
 import io
 import json
 import sys
@@ -309,6 +312,9 @@ def move_plan(move: str) -> dict:
 @contextlib.contextmanager
 def locked(name: str = "state"):
     """Serialize read-modify-write of shared files (several agents run in parallel)."""
+    if fcntl is None:
+        yield
+        return
     with open(WORK / f".{name}.lock", "w") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:

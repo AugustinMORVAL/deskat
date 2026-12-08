@@ -2,13 +2,12 @@
 // Implements CatApi for behaviors. Geometry: global logical px; (x, y) = feet point (cell centerX, baselineY).
 import type { CatApi, Gait, Platform, Wait } from "./brain";
 import { STRIDE, eventFrame, type Clip } from "./clips";
-import { animOn } from "./core";
 import type { Activity } from "./needs";
 import { launch } from "./platforms";
 import { Player } from "./player";
 
 const SPEED_JITTER = 0.15; // each walk picks its cruise speed within +-15%
-const ACCEL_S: Record<Gait, number> = { walk: 0.45, run: 0.35, zoomies: 0.25 }; // seconds to cruise speed (and to brake)
+const ACCEL_S: Record<Gait, number> = { walk: 0.45, run: 0.3 }; // seconds to cruise speed (and to brake)
 const MIN_SPEED_ART = 12; // art px/s, so braking always arrives
 const TURN_PAUSE_MS: [number, number] = [120, 250];
 const GRAVITY_ART = 2600; // art px/s^2
@@ -17,7 +16,7 @@ const POSE_TIMEOUT_MS = 20_000; // a behavior never hangs on a pose that cannot 
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const SLEEPY = new Set(["sleep", "lie_down_to_sleep"]);
-const PLAY = new Set(["zoomies", "tail_chase", "dizzy", "jump", "pounce", "stalk", "bat_cursor", "sit_swat"]);
+const PLAY = new Set(["jump", "sit_swat"]);
 
 interface Move { target: number; gait: Gait; v: number; vmax: number; dist: number; stride: number }
 interface Air { vx: number; vy: number; vy0: number }
@@ -34,16 +33,17 @@ export class Cat implements CatApi {
   onUngrounded = () => {}; // the platform vanished or dropped below the feet
   pinned = false; // M4: body held in place by a behavior (hanging, climbing, startled): no ground following
   overhang = 0; // M4: art px `range` extends past the platform ends (walking offscreen to peek)
+  bounds: () => [number, number] = () => [-Infinity, Infinity]; // feet-x limits in free flight (throws): the screen, set by main
   held = false; // M3: dragged by the scruff (see hold)
   tilt = 0; // M3: extra screen-space rotation (radians) about the clip's anchor: scruff pendulum, fall twist, stalk wiggle
 
   private move: Move | null = null;
   private turn: { ms: number; left: boolean } | null = null;
-  // planned or in flight; free = not clamped to the platform (jumps between platforms, falls), hang = catch a ledge at (tx, ty)
+  // planned or in flight; free = not clamped to the platform (jumps between platforms, falls, throws), hang = catch a ledge at (tx, ty)
   private jump: { tx: number; ty: number; free?: boolean; hang?: boolean } | null = null;
   private air: Air | null = null;
   private landing = false;
-  private crouching = false; // holding jump frame 0 (core mode's stand-in for `stalk`), see crouch()
+  private crouching = false; // holding jump frame 0 (the crouch before a pounce), see crouch()
 
   constructor(private lib: ReadonlyMap<string, Clip>) {
     this.player = new Player(lib, "idle");
@@ -97,7 +97,6 @@ export class Cat implements CatApi {
   }
 
   walkTo(x: number, gait: Gait = "walk"): Wait {
-    if (!animOn(gait)) gait = "run"; // core: zoomies -> run
     this.release();
     const clip = this.lib.get(gait);
     if (!clip || !this.grounded) return {};
@@ -123,11 +122,21 @@ export class Cat implements CatApi {
     const vmax = stride * (1000 / clip.durations[0]!) * rand(1 - SPEED_JITTER, 1 + SPEED_JITTER) * this.speedFactor;
     this.move = { target, gait, v: 0, vmax, dist: g0 * stride, stride };
     this.jump = null;
-    if (target < this.x !== this.mirrored) {
-      this.player.goTo("idle"); // stop, pause, then turn around
-      this.turn = { ms: rand(...TURN_PAUSE_MS), left: target < this.x };
-    } else this.player.goTo(gait);
+    this.turn = null;
+    this.mirrored = target < this.x; // turn on the spot, no stop-and-pause (reads as fluid)
+    this.player.goTo(gait);
     return { until: () => !this.move, ms: 120_000 };
+  }
+
+  /** Moves the target of the walk in progress (a chase following the cursor). False if not walking that way. */
+  retarget(x: number): boolean {
+    const m = this.move;
+    if (!m || this.turn) return false;
+    const [lo, hi] = this.range;
+    const t = Math.min(hi, Math.max(lo, x));
+    if (Math.sign(t - this.x) !== Math.sign(m.target - this.x)) return false;
+    m.target = t;
+    return true;
   }
 
   hop(dx: number, dy = 0): Wait {
@@ -140,7 +149,7 @@ export class Cat implements CatApi {
     return { until: () => !this.jump, ms: 10_000 };
   }
 
-  /** M4: parabolic jump to any point (another platform); `hang` catches the ledge with the paws at (tx, ty). */
+  /** M4: parabolic jump to any point (another platform, the cursor); `hang` catches the ledge with the paws at (tx, ty). */
   jumpTo(tx: number, ty: number, opts: { hang?: boolean; pose?: string } = {}): Wait {
     if (!this.grounded) return {};
     this.spring();
@@ -151,7 +160,7 @@ export class Cat implements CatApi {
   }
 
   /**
-   * Core stand-in for `stalk`: a crouch, holding jump frame 0 (call from idle). The next hop/jumpTo
+   * A crouch before a pounce, holding jump frame 0 (call from idle). The next hop/jumpTo
    * springs from it; any other command (or an interrupt) stands back up first.
    */
   crouch(): Wait {
@@ -193,8 +202,8 @@ export class Cat implements CatApi {
     this.player.preempt();
   }
 
-  /** Platform gone: fall with gravity from the current spot, land on whatever is below. */
-  fall() {
+  /** Platform gone or let go: fall with gravity from the current spot (thrown at vx, vy), land on whatever is below. */
+  fall(vx = 0, vy = 0) {
     if (this.air) return;
     this.crouching = false;
     this.pinned = false;
@@ -204,7 +213,8 @@ export class Cat implements CatApi {
     const land = eventFrame(this.lib.get("jump")!, "land");
     this.player.force("jump", Math.max(0, land - 1));
     this.player.manual = true;
-    this.air = { vx: 0, vy: 0, vy0: 0 };
+    this.air = { vx, vy, vy0: 0 };
+    if (Math.abs(vx) > 30 * this.unit) this.mirrored = vx < 0;
   }
 
   /** M3 drag: held by the scruff, the body follows the cursor (interact.ts): no motion, no physics. */
@@ -283,9 +293,10 @@ export class Cat implements CatApi {
     this.x += a.vx * s;
     this.y += a.vy * s;
     const j = this.jump;
-    if (!j?.free) {
-      const [lo, hi] = this.range;
+    const [lo, hi] = j?.free ? this.bounds() : this.range;
+    if (this.x < lo || this.x > hi) {
       this.x = Math.min(hi, Math.max(lo, this.x));
+      if (j?.free) a.vx = -a.vx * 0.3; // a throw bounces off the screen edge
     }
     p.update(dt);
     if (j?.hang && a.vy > 0 && this.y >= j.ty) {

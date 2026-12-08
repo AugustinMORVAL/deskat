@@ -9,7 +9,7 @@ import type { Activity, Needs, Traits } from "./needs";
 /** What a behavior waits for: `until()` turns true, or `ms` elapses (whichever first). {} = next step. */
 export interface Wait { until?: () => boolean; ms?: number }
 export type Script = Generator<Wait, void, void>;
-export type Gait = "walk" | "run" | "zoomies";
+export type Gait = "walk" | "run";
 
 /** What behaviors drive (implemented by Cat in cat.ts). Geometry: global logical px, feet point. */
 export interface CatApi {
@@ -21,7 +21,7 @@ export interface CatApi {
   readonly pose: string; // current animation id
   readonly grounded: boolean;
   goTo(id: string): Wait; // routed through the transition graph; resolves when reached (one-shots: finished)
-  walkTo(x: number, gait?: Gait): Wait; // turns (with a pause) if needed, eases in/out, ends in idle
+  walkTo(x: number, gait?: Gait): Wait; // turns on the spot if needed, eases in/out, ends in idle
   face(left: boolean): Wait; // brief pause, then mirror
   hop(dx: number, dy?: number): Wait; // parabolic jump to (x+dx, y+dy)
   wait(ms: number): Wait;
@@ -121,8 +121,8 @@ export class Brain {
       if (this.current !== r) continue; // the script itself interrupted/stopped
       if (step.done) {
         this.current = null;
-        this.nextTick = Math.min(this.nextTick, now + 100 + Math.random() * 300); // short breather (0.1-0.4 s), then choose
-        break;
+        this.tick(now); // chain straight into the next behavior: no visible gap between actions
+        continue;
       }
       r.until = step.value.until;
       r.deadline = step.value.ms !== undefined ? now + step.value.ms : step.value.until ? Infinity : now;

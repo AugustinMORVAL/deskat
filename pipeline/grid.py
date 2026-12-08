@@ -50,23 +50,23 @@ ORIGINALS = A.MOVES["source_rows"]
 ORIG_POSES = {   # the 8 rows of the original sheet, redrawn from text in the new style (same layout as the groom test)
     "idle": ["standing still on all four paws, relaxed, tail down", "same, ears slightly turned", "same, eyes half closed (blink)",
              "same, eyes closed (blink)", "same, eyes open again", "same as 1"],
-    "walk": ["walking, right front leg forward, left back leg forward", "walking, legs passing under the body",
+    "walk": ["walking, right front leg forward, left back leg forward (every walk frame has clearly different leg positions)", "walking, legs passing under the body",
              "walking, left front leg forward, right back leg forward", "walking, legs passing under the body, head slightly lower",
-             "walking, right front leg reaching forward", "walking, legs passing under the body, tail up"],
+             "walking, right front leg reaching forward", "walking, legs passing under the body, tail relaxed as in frame 1"],
     "run": ["galloping, all four legs gathered under the body", "galloping, front legs reaching forward, back legs pushing off",
             "galloping, body fully stretched, airborne, front legs forward and back legs back",
             "galloping, front paws landing, back legs in the air", "galloping, back legs swinging forward under the body",
             "galloping, legs gathered again, about to push off"],
     "stand_to_sit": ["standing", "standing, rear starting to lower", "rear halfway down, front legs straight",
                      "almost sitting, tail sweeping around", "sitting, tail wrapped around the paws",
-                     "sitting upright, tail wrapped around the paws, looking forward"],
+                     "sitting upright, tail wrapped around the paws, side view, head in profile facing right"],
     "lie_down_to_sleep": ["lying chest down, head up, eyes open, paws tucked", "lying down, starting to curl, head turning",
                           "curled up, head resting on the paws, eyes half closed", "curled up asleep, eyes closed",
                           "curled up tighter, asleep", "curled up asleep, tail over the nose"],
     "jump": ["crouching low, ready to jump", "taking off, back legs extending, front paws lifting",
              "airborne, rising at an angle, front legs reaching forward, back legs trailing behind", "airborne at the top, body stretched flat",
              "landing, front paws touching down first", "landed, standing on all four paws, back to normal"],
-    "sit_swat": ["sitting upright, looking forward", "sitting, right front paw lifting", "sitting, swatting forward, paw extended",
+    "sit_swat": ["sitting upright, side view, head in profile facing right", "sitting, right front paw lifting", "sitting, swatting forward, paw extended",
                  "sitting, paw stretched up high, claws out", "sitting, paw coming back down", "sitting upright, paw down"],
     "stretch": ["standing on all four paws", "front legs stretching forward, chest lowering", "play bow: chest low, rear up, eyes closed",
                 "deep stretch, front legs fully extended, eyes closed",
@@ -460,9 +460,11 @@ def align(move: str, frames: list[np.ndarray], sources: list[np.ndarray]) -> tup
         dys = [CELL // 2 - c for c in cys]
     elif mode == "edge":
         dys = [CELL - 1 - int(np.nonzero((f[..., 3] > 0).any(1))[0].max()) for f in frames]
+    # One dx for the whole row (frame 0 = the pose that connects to stand/sit on CENTER_X): per-frame
+    # re-centring cancelled the drawn body sway and made the cat slide (docs/MOTION.md §4).
+    dx = CENTER_X - int(round(ndi.center_of_mass(_body(frames[0], 9))[1]))
     out, notes = [], []
     for i, f in enumerate(frames):
-        dx = CENTER_X - int(round(ndi.center_of_mass(_body(f, 9))[1]))
         g, lost = _shift(f, dx, dys[i])
         if lost:
             notes.append(f"frame {i + 1}: {lost} px clipped by alignment (dx {dx}, dy {dys[i]})")

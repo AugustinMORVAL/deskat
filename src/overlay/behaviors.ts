@@ -130,20 +130,21 @@ export const M2_BEHAVIORS: Behavior[] = [
     run: (cat, c) => napScript(cat, c, chance(0.5)),
   },
   {
+    // Manager-style zoomies: a burst of running back and forth, turning at the ends, the odd hop.
     id: "zoomies",
     score: (c) => {
       const e = n01(c.needs.energy);
-      if (e < 0.4) return 0;
-      return 0.02 + 0.7 * e * n01(c.needs.playfulness) + 0.35 * c.traits.chaotic + 0.25 * pos(c.day) - 0.2 * c.traits.lazy;
+      if (e < 0.6) return 0;
+      return 0.02 + 0.5 * e * n01(c.needs.playfulness) + 0.3 * c.traits.chaotic + 0.2 * pos(c.day) - 0.2 * c.traits.lazy;
     },
     *run(cat, c) {
       const laps = 2 + Math.floor(rand(0, 3));
       for (let i = 0; i < laps; i++) {
-        yield cat.walkTo(farEnd(cat), "zoomies");
+        yield cat.walkTo(farEnd(cat), "run");
         if (chance(0.3 + 0.3 * c.traits.chaotic)) yield cat.hop((cat.mirrored ? -1 : 1) * rand(10, 40) * cat.unit);
       }
       yield cat.goTo("idle");
-      yield cat.wait(rand(1500, 3000));
+      yield cat.wait(rand(1000, 2500));
     },
   },
   {

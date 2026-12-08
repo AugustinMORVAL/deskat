@@ -23,10 +23,12 @@ export class Player<C extends PlayClip = PlayClip> {
   manual = false; // frames driven from outside (distance-driven gait, jump flight)
   private preempted = false;
   private queue: string[] = [];
+  private durs: number[] = []; // this cycle's durations (clip.durations with `vary` applied)
   onEvent: (name: string, clip: C) => void = () => {};
 
   constructor(private lib: ReadonlyMap<string, C>, start: string) {
     this.clip = lib.get(start)!;
+    this.roll();
   }
 
   /** At `id` with nothing queued, and (if one-shot) finished. */
@@ -83,19 +85,30 @@ export class Player<C extends PlayClip = PlayClip> {
     this.clipT += dt;
     if (!this.manual && !this.done) {
       this.t += dt;
-      const n = this.clip.durations.length;
-      for (let guard = 0; this.t >= this.clip.durations[this.frame]! && guard < 64; guard++) {
-        const over = this.t - this.clip.durations[this.frame]!;
+      const n = this.durs.length;
+      for (let guard = 0; this.t >= this.durs[this.frame]! && guard < 64; guard++) {
+        const over = this.t - this.durs[this.frame]!;
         if (this.frame === n - 1 && !this.clip.loop) {
           this.done = true;
           break;
         }
+        if (this.frame === n - 1) this.roll();
         this.setFrame((this.frame + 1) % n);
         this.t = over;
       }
     }
     this.advance();
-    return this.manual || this.done ? Infinity : this.clip.durations[this.frame]! - this.t;
+    return this.manual || this.done ? Infinity : this.durs[this.frame]! - this.t;
+  }
+
+  private roll() {
+    const d = [...this.clip.durations];
+    for (const v of this.clip.def.vary ?? []) {
+      const on = Math.random() < (v.p ?? 1);
+      const k = v.scale ? v.scale[0] + Math.random() * (v.scale[1] - v.scale[0]) : 1;
+      for (let i = v.from; i <= v.to; i++) d[i] = on ? d[i]! * k : 0;
+    }
+    this.durs = d;
   }
 
   private advance() {
@@ -107,6 +120,7 @@ export class Player<C extends PlayClip = PlayClip> {
     this.frame = -1;
     this.t = this.clipT = 0;
     this.done = this.preempted = this.manual = false;
+    this.roll();
     this.setFrame(0);
   }
 }

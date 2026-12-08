@@ -1,6 +1,7 @@
-// Rebuild the 8 core rows from the original sheet (pipeline/reference/iris.png, 8 rows x 6 cells of 181 px,
+// Rebuild the 8 core rows from a sheet (default: the original pipeline/reference/iris.png; or a newly
+// generated one with the same layout: 8 rows x 6 cells of 181 px, rows in ROWS order, cat facing right,
 // near-black background) into assets/characters/iris/animations/<id>.png, plus iris_atlas.png.
-// Run: pnpm exec tsx scripts/originals.ts [--debug]
+// Run: pnpm exec tsx scripts/originals.ts [sheet.png] [--debug]
 //
 // - Background removal: the sheet background is near-black noise (max channel <= BG_MAX); the art's own
 //   outline is a dark brown (~#19110e, max channel ~25). Background = pixels <= BG_MAX reachable from the
@@ -18,7 +19,7 @@ import { join } from "node:path";
 import { PNG } from "pngjs";
 
 const ROOT = join(import.meta.dirname, "..");
-const SHEET = join(ROOT, "pipeline/reference/iris.png");
+const SHEET = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(ROOT, "pipeline/reference/iris.png");
 const CHAR = join(ROOT, "assets/characters/iris");
 const CELL = 181, COLS = 6;
 const BG_MAX = 8; // background noise ceiling (max channel); histogram minimum between noise and outline
@@ -115,6 +116,17 @@ function ground(f: Frame): { y: number; note: string } {
   return { y, note: raw !== y ? `tail tip ${raw - y}px lower ignored` : "" };
 }
 
+// Row alignment: the whole row moves by one (dx, dy), so the body sway, head moves and the gallop's
+// flight lift drawn in the sheet survive (per-frame re-centring cancelled them: the body slid back as
+// the head moved forward, and run never left the ground). The row's anchor frame (the one that connects
+// to the base pose) puts its centre of mass on `x`: centerX, or where another row's frame ended up
+// (sit = stand_to_sit f5), so switching rows does not pop. The row's lowest supporting paw sits on
+// baselineY. `jump` stays per-frame: the runtime physics supply its arc and drift (cat.ts).
+const ANCHOR: Record<string, { frame: number; like?: [string, number] }> = {
+  idle: { frame: 0 }, walk: { frame: 0 }, run: { frame: 0 }, stand_to_sit: { frame: 0 }, stretch: { frame: 0 },
+  sit_swat: { frame: 0, like: ["stand_to_sit", 5] }, lie_down_to_sleep: { frame: 0, like: ["stand_to_sit", 5] },
+};
+const placedX: Record<string, number[]> = {}; // final centre of mass x per frame, per row
 const atlasRows: Record<string, PNG> = {};
 for (const [r, id] of ROWS.entries()) {
   const row = new PNG({ width: CELL * COLS, height: CELL });
@@ -122,16 +134,26 @@ for (const [r, id] of ROWS.entries()) {
   const grounds = fs.map(ground);
   const air = AIRBORNE[id];
   const dyOf = (c: number) => baselineY - (grounds[c].y - r * CELL);
+  const geo = fs.map((f, c) => {
+    let sx = 0, x0 = CELL, x1 = -1;
+    for (const i of f.pts) { const x = (i % W) - c * CELL; sx += x; x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+    return { comX: sx / f.pts.length + 0.5, lo: -x0, hi: CELL - 1 - x1 }; // comX: build-assets metric (pixel centres)
+  });
+  const a = ANCHOR[id];
+  let rowDx = 0, rowDy = 0;
+  if (a) {
+    const want = a.like ? placedX[a.like[0]]![a.like[1]]! : centerX;
+    // never push art out of the cell: clamp to every frame's room
+    rowDx = Math.max(Math.max(...geo.map((g) => g.lo)), Math.min(Math.min(...geo.map((g) => g.hi)), Math.round(want - geo[a.frame]!.comX)));
+    rowDy = baselineY - (Math.max(...grounds.map((g) => g.y)) - r * CELL);
+  }
+  placedX[id] = [];
   const lines: string[] = [];
   fs.forEach((f, c) => {
-    let sx = 0;
-    for (const i of f.pts) sx += i % W;
-    const comX = sx / f.pts.length + 0.5 - c * CELL; // build-assets metric (pixel centres)
-    let x0 = CELL, x1 = -1;
-    for (const i of f.pts) { const x = (i % W) - c * CELL; x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
-    // centre of mass on centerX, but never push art out of the cell (long stretch poses)
-    const dx = Math.max(-x0, Math.min(CELL - 1 - x1, Math.round(centerX - comX)));
-    const dy = air?.frames.includes(c) ? dyOf(air.takeOff) : dyOf(c);
+    const { comX, lo, hi } = geo[c]!;
+    const dx = a ? rowDx : Math.max(lo, Math.min(hi, Math.round(centerX - comX)));
+    const dy = a ? rowDy : air?.frames.includes(c) ? dyOf(air.takeOff) : dyOf(c);
+    placedX[id]!.push(comX + dx);
     let clipped = 0;
     for (const i of f.pts) {
       const x = (i % W) - c * CELL + dx, y = ((i / W) | 0) - r * CELL + dy;
@@ -142,7 +164,7 @@ for (const [r, id] of ROWS.entries()) {
       row.data[o + 2] = sheet.data[i * 4 + 2];
       row.data[o + 3] = 255;
     }
-    lines.push(`  f${c}: ${f.pts.length} px, dx ${dx}, dy ${dy}${clipped ? `, CLIPPED ${clipped}` : ""}${debug ? `, x ${x0}..${x1}, ${grounds[c].note}` : ""}`);
+    lines.push(`  f${c}: ${f.pts.length} px, dx ${dx}, dy ${dy}${clipped ? `, CLIPPED ${clipped}` : ""}${debug ? `, comX ${(comX + dx).toFixed(1)}, ${grounds[c].note}` : ""}`);
   });
   writeFileSync(join(CHAR, "animations", `${id}.png`), PNG.sync.write(row));
   atlasRows[id] = row;

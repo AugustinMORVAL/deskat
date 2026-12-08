@@ -4,20 +4,21 @@
   "animations": [
     {
       "id": "idle",
-      "source": {"row":"iris/idle"},
+      "source": {"row":"iris/idle","frames":[0,2,3,2,0,4]},
       "frames": 6,
-      "durations": [1400,600,80,80,110,900],
+      "durations": [2200,90,110,90,450,900],
       "playback": "loop",
       "mirrorable": true,
       "anchor": "feet",
-      "transitions": ["walk","run","stand_to_sit","jump","stalk","pounce","stretch","tail_chase","zoomies","eat","annoyed","startle","scruff_dangle"],
-      "mask": "iris/idle"
+      "transitions": ["walk","run","stand_to_sit","jump","stalk","pounce","stretch","tail_chase","zoomies","eat","annoyed","startle","scruff_dangle","stand_to_lie"],
+      "mask": "iris/idle",
+      "vary": [{"from":0,"to":0,"scale":[0.6,1.7]},{"from":1,"to":3,"p":0.8},{"from":4,"to":5,"p":0.4,"scale":[0.7,1.5]}]
     },
     {
       "id": "walk",
       "source": {"row":"iris/walk"},
       "frames": 6,
-      "fps": 10,
+      "fps": 12,
       "playback": "loop",
       "mirrorable": true,
       "anchor": "feet",
@@ -51,11 +52,11 @@
       "id": "lie_down_to_sleep",
       "source": {"row":"iris/lie_down_to_sleep"},
       "frames": 6,
-      "durations": [350,350,400,400,400,500],
+      "durations": [300,300,400,300,300,500],
       "playback": "one_shot",
       "mirrorable": true,
       "anchor": "feet",
-      "events": [{"frame":3,"name":"asleep"}],
+      "events": [{"frame":2,"name":"asleep"}],
       "transitions": ["sleep","scruff_dangle"],
       "mask": "iris/lie_down_to_sleep"
     },
@@ -67,7 +68,7 @@
       "playback": "one_shot",
       "mirrorable": true,
       "anchor": "feet",
-      "events": [{"frame":2,"name":"take_off"},{"frame":4,"name":"land"}],
+      "events": [{"frame":1,"name":"take_off"},{"frame":4,"name":"land"}],
       "transitions": ["idle","walk","run","hang","scruff_dangle"],
       "transforms": [{"type":"squash","scaleX":1.12,"scaleY":0.88,"durationMs":120,"atFrame":4}],
       "mask": "iris/jump"
@@ -80,7 +81,7 @@
       "playback": "one_shot",
       "mirrorable": true,
       "anchor": "feet",
-      "events": [{"frame":3,"name":"swat_hit"}],
+      "events": [{"frame":2,"name":"swat_hit"}],
       "transitions": ["sit","scruff_dangle"],
       "mask": "iris/sit_swat"
     },
@@ -357,7 +358,7 @@
       "playback": "loop",
       "mirrorable": true,
       "anchor": "feet",
-      "transitions": ["stretch","loaf","annoyed","startle","scruff_dangle"],
+      "transitions": ["stretch","loaf","annoyed","startle","scruff_dangle","wake_up"],
       "transforms": [{"type":"breathe","scaleY":1.025,"periodMs":3200}],
       "mask": "iris/lie_down_to_sleep"
     },
@@ -372,6 +373,39 @@
       "transitions": ["sit","idle","scruff_dangle"],
       "transforms": [{"type":"wobble","angleDeg":6,"periodMs":400,"durationMs":1600}],
       "mask": "iris/tail_chase"
+    },
+    {
+      "id": "stand_to_lie",
+      "source": {"row":"iris/stand_to_sit","frames":[0,1,2]},
+      "frames": 3,
+      "fps": 8,
+      "playback": "one_shot",
+      "mirrorable": true,
+      "anchor": "feet",
+      "transitions": ["lie_down_to_sleep","scruff_dangle"],
+      "mask": "iris/stand_to_sit"
+    },
+    {
+      "id": "wake_up",
+      "source": {"row":"iris/lie_down_to_sleep","frames":[3,2,1,0]},
+      "frames": 4,
+      "fps": 7,
+      "playback": "one_shot",
+      "mirrorable": true,
+      "anchor": "feet",
+      "transitions": ["sit_up","scruff_dangle"],
+      "mask": "iris/lie_down_to_sleep"
+    },
+    {
+      "id": "sit_up",
+      "source": {"row":"iris/stand_to_sit","frames":[3,4,5]},
+      "frames": 3,
+      "fps": 8,
+      "playback": "one_shot",
+      "mirrorable": true,
+      "anchor": "feet",
+      "transitions": ["sit","scruff_dangle"],
+      "mask": "iris/stand_to_sit"
     }
   ]
 }

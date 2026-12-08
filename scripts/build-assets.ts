@@ -152,7 +152,7 @@ rowIds.forEach((id, rowIndex) => {
   });
 });
 
-// ---------- proportions (docs/FLUIDITY.md, "the cat keeps its proportions") ----------
+// ---------- proportions (docs/MOTION.md, "The rule: the cat keeps its proportions") ----------
 // Scale cue = silhouette area vs idle frame areas (median), checked against a band per pose family:
 // standing/sitting/lying ±15% (≈ ±8% linear), airborne/stretched ±25%. Eye-based cues (iris blob size or
 // height) were tried and rejected: at ~9 px per iris they read the original sheet's own rows 20-40% off.
@@ -270,6 +270,7 @@ else {
     if (a.frames !== resolved) e(`frames=${a.frames} but source resolves to ${resolved}`);
     if (a.durations && a.durations.length !== a.frames) e(`durations has ${a.durations.length} entries, frames=${a.frames}`);
     if (!a.fps && !a.durations) e(`needs fps or durations`);
+    for (const v of a.vary ?? []) if (a.playback !== "loop" || !(0 <= v.from && v.from <= v.to && v.to < a.frames)) e(`vary ${v.from}..${v.to}: loops only, within 0..${a.frames - 1}`);
     for (const ev of a.events ?? []) if (ev.frame < 0 || ev.frame >= a.frames) e(`event "${ev.name}" frame ${ev.frame} out of range`);
     for (const t of a.transitions ?? []) if (!ids.has(t)) e(`transition to unknown id "${t}"`);
     for (const fx of a.effects ?? []) {

@@ -208,6 +208,12 @@ export class CatRenderer {
   }
 
   // ---------- effects ----------
+  /** A one-off effect over the head (click heart, chase "!"), at the purr/startle rows' offsets. */
+  pop(id: "heart" | "exclaim") {
+    const c = this.last.clip;
+    if (c) this.spawn(c, { kind: "effect", id, layer: "front", offset: id === "heart" ? [25, -150] : [35, -140], spawn: "burst" }, id === "exclaim");
+  }
+
   private sheetOf(a: EffectAttach) {
     return this.sheets.get(a.id);
   }

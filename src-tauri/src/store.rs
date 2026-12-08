@@ -56,6 +56,7 @@ pub fn load_settings(app: AppHandle) -> Result<Option<Value>, String> {
 pub fn save_settings(app: AppHandle, settings: Value) -> Result<(), String> {
     save(&app, SETTINGS, &settings)?;
     let _ = app.emit("settings-changed", &settings);
+    crate::tray::apply_addons(&app, &settings);
     if let Some(on) = settings.get("launchAtLogin").and_then(Value::as_bool) {
         let auto = app.autolaunch();
         if auto.is_enabled().ok() != Some(on) {

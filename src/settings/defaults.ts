@@ -8,7 +8,8 @@ export const DEFAULT_SETTINGS: Settings = {
   speed: 1,
   traits: { lazy: 0.5, curious: 0.5, clingy: 0.5, chaotic: 0.5 }, // until the cat rolls its own
   needsEnabled: true,
-  features: { cursorGames: true, windowWalking: true, typingReactions: true, multiMonitor: true, knickKnacks: true },
+  features: { cursorGames: true, windowWalking: true },
+  addons: { typing: false, laser: false, toys: false, knickKnacks: false, multiMonitor: false },
   sound: { enabled: false, volume: 0.6 },
   launchAtLogin: false,
 };
@@ -33,7 +34,8 @@ export function withDefaults(s: Partial<Settings> | null | undefined): Settings 
     ...d,
     ...s,
     traits: { ...d.traits, ...s?.traits },
-    features: { ...d.features, ...s?.features },
+    features: { cursorGames: s?.features?.cursorGames ?? d.features.cursorGames, windowWalking: s?.features?.windowWalking ?? d.features.windowWalking },
+    addons: { ...d.addons, ...s?.addons },
     sound: { ...d.sound, ...s?.sound },
   };
 }

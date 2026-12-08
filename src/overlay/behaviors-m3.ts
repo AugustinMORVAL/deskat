@@ -1,13 +1,15 @@
-// M3 behaviors (PLAN §6): reactions to the user. Interrupt-only ones (score 0, started by interact.ts
-// through brain.interrupt with a PRIORITY) are exported in M3; cursor/typing ones that the selector
-// scores are also registered. Everything goes through goTo (transition graph) and the body's motion.
+// M3 behaviors (PLAN §6): reactions to the user. Click, spam, petting, drag and the chase follow the
+// simpler "manager" pet that felt more alive. Interrupt-only ones (score 0) are started by interact.ts
+// through brain.interrupt with a PRIORITY; cursor/typing ones that the selector scores are registered.
+// Add-ons (laser, typing) only run when switched on in Settings.addons. Everything goes through goTo
+// (transition graph) and the body's motion.
 import { play, startLoop, stopLoop } from "../sound";
 import { DEFAULT_SETTINGS } from "../settings/defaults";
 import type { Settings } from "../types/ipc";
-import { napNow } from "./behaviors";
 import { register, type Behavior, type CatApi, type Ctx, type Script } from "./brain";
 import type { Cat } from "./cat";
 import { CORE } from "./core";
+import { napNow } from "./behaviors";
 import { laser } from "./laser";
 import type { Needs } from "./needs";
 import { typing } from "./typing";
@@ -17,20 +19,26 @@ import { world } from "./world";
 export const m3 = {
   settings: (): Settings => DEFAULT_SETTINGS,
   nudge: (_k: keyof Needs, _d: number) => {},
-  petting: () => false, // strokes still coming in
+  petting: () => false, // strokes still coming in, or the cursor resting on the cat
   petDone: () => {}, // petting behavior over: short cooldown before it can start again
+  pop: (_id: "heart" | "exclaim") => {}, // a one-off effect over the head
   unit: () => 0.5, // the cat's logical px per art px
   dragging: false,
-  wiggleUntil: 0, // stalk rear wiggle (interact.ts turns it into a small rocking tilt)
+  wiggleUntil: 0, // rear wiggle before a pounce (interact.ts turns it into a small rocking tilt)
 };
 
 // Geometry in art px (scaled by cat.unit). Calibration knobs.
 const HEAD: [number, number] = [25, 115]; // sitting head, from the feet point (facing right)
-const PAWS: [number, number] = [35, 75]; // where bat_cursor swats
+const PAWS: [number, number] = [35, 75]; // where a sitting swat reaches
 export const TRACK_ART = 520; // cursor within this of the cat: worth tracking
-export const BAT_REACH_ART = 60;
 const POUNCE_DX: [number, number] = [20, 300]; // pounce range in front
 const POUNCE_DY: [number, number] = [-130, 40]; // cursor height vs feet (pounces stay low arcs)
+export const BAT_REACH_ART = 60;
+const CHASE_MS = 9000; // a chase gives up after this
+const CHASE_REACH_ART = 30; // close enough: the chase ends
+const CHASE_RUN_ART = 320; // farther than this: runs, else walks
+const LEAP_ABOVE_ART: [number, number] = [90, 700]; // cursor this high above the feet (and near): leaps at it
+const LEAP_NEAR_ART = 200;
 const POUNCE_MAX_ART = 160; // longest pounce
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -38,7 +46,7 @@ const chance = (p: number) => Math.random() < p;
 const n01 = (v: number) => v / 100;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const now = () => performance.now();
-const body = (c: CatApi) => c as Cat; // behaviors run on the real body (player, hop clip, tilt)
+const body = (c: CatApi) => c as Cat; // behaviors run on the real body (player, jump physics, tilt)
 const asleep = (c: Cat) => c.pose === "sleep" || c.pose === "lie_down_to_sleep";
 const games = () => m3.settings().features.cursorGames;
 
@@ -52,6 +60,7 @@ export function headFrame(cat: { x: number; y: number; mirrored: boolean; unit: 
   const deg = (Math.atan2(dy, Math.max(dx, 1)) * 180) / Math.PI;
   return deg < -35 ? 2 : deg < 15 ? 3 : deg < 50 ? 4 : 5;
 }
+
 
 export function nearPaws(cat: Cat, reachArt: number): boolean {
   const c = world.cursor;
@@ -67,7 +76,7 @@ function inPounceRange(cat: Cat, c: { x: number; y: number }) {
 }
 
 /** Pounce (jump physics: take_off/land events) toward x, at most `maxArt` away, landing on this platform. */
-function pounce(b: Cat, x: number, maxArt: number) {
+function pounceAt(b: Cat, x: number, maxArt: number) {
   const [lo, hi] = b.range;
   return b.jumpTo(clamp(clamp(x, b.x - maxArt * b.unit, b.x + maxArt * b.unit), lo, hi), b.y, { pose: CORE ? "jump" : "pounce" });
 }
@@ -155,53 +164,71 @@ function* stalkPounce(b: Cat): Script {
     yield b.goTo("idle"); // it got away
     return;
   }
-  yield pounce(b, c.x, POUNCE_MAX_ART);
+  yield pounceAt(b, c.x, POUNCE_MAX_ART);
   m3.nudge("playfulness", -8);
   if (world.cursor && Math.abs(world.cursor.x - b.x) < 30 * b.unit && chance(0.5)) play("chirp"); // got it
   yield b.goTo("idle");
   yield b.wait(rand(800, 1600));
 }
 
+/** A few swats at whatever is in front, then sits. */
+function* swats(b: Cat, n: number): Script {
+  for (let i = 0; i < n; i++) yield b.goTo("sit_swat");
+  yield b.goTo("sit");
+}
+
+/** Crouch (held jump frame 0) with a rear wiggle, then a short pounce toward x on this platform. */
+function* pounce(b: Cat, x: number): Script {
+  yield b.goTo("idle");
+  if (x < b.x !== b.mirrored) yield b.face(x < b.x);
+  yield b.crouch();
+  const ms = rand(400, 900);
+  m3.wiggleUntil = now() + ms;
+  yield { ms };
+  m3.wiggleUntil = 0;
+  const [lo, hi] = b.range;
+  yield b.jumpTo(clamp(clamp(x, b.x - POUNCE_MAX_ART * b.unit, b.x + POUNCE_MAX_ART * b.unit), lo, hi), b.y);
+  yield { until: () => b.grounded && b.pose !== "jump", ms: 3000 };
+}
+
 let lastClick = "";
 
 export const M3 = {
-  /** Single click: looks at me / small startle / chirp / playful swat, never the same twice in a row. */
+  /** Single click: a heart, then a hop, a swat or a chirp (never the same twice). Asleep: startled awake, stretches. */
   click: {
     id: "click",
     score: () => 0,
     *run(cat) {
       const b = body(cat);
       if (asleep(b)) {
-        yield b.goTo("startle"); // woken up
-        yield* track(b, rand(1200, 2000), undefined, 1);
+        m3.nudge("energy", 10);
+        yield b.goTo("startle"); // "!" is in the startle row's effects
+        yield b.goTo("stretch");
+        yield b.goTo("idle");
         return;
       }
+      m3.pop("heart");
       const c = world.cursor;
-      const kinds = ["look", "startle", "chirp", "swat"].filter((k) => k !== lastClick);
+      const kinds = ["hop", "swat", "chirp"].filter((k) => k !== lastClick);
       const kind = kinds[Math.floor(Math.random() * kinds.length)]!;
       lastClick = kind;
-      if (kind === "look") {
+      if (kind === "hop") {
+        yield b.goTo("idle");
+        yield b.hop((b.mirrored ? -1 : 1) * rand(0, 40) * b.unit);
+        yield b.goTo("idle");
+      } else if (kind === "swat") {
         if (c) yield* turnTo(b, c.x);
-        if (chance(0.4)) play("chirp");
-        yield* track(b, rand(1200, 2200), undefined, 1);
-      } else if (kind === "startle") {
-        yield b.goTo("startle");
-        if (c) yield* turnTo(b, c.x, "idle");
-        yield b.wait(rand(600, 1400));
-      } else if (kind === "chirp") {
+        yield* swats(b, 1);
+        yield b.wait(rand(500, 1200));
+      } else {
         play("chirp");
         if (c) yield* turnTo(b, c.x);
-        yield* track(b, rand(900, 1600));
-      } else {
-        if (c) yield* turnTo(b, c.x);
-        yield b.goTo("sit_swat");
-        yield b.goTo("sit");
-        yield b.wait(rand(500, 1200));
+        yield b.wait(rand(1200, 2500));
       }
     },
   } satisfies Behavior,
 
-  /** 4+ clicks in 2 s: annoyed (exclaim), walks away, affection drops a little. */
+  /** 4+ clicks in 2 s: "!", runs off, composes itself with a groom. Affection drops a little. */
   spam: {
     id: "annoyed",
     score: () => 0,
@@ -209,66 +236,39 @@ export const M3 = {
       const b = body(cat);
       m3.nudge("affection", -6);
       if (chance(0.3)) play("hiss");
-      yield b.goTo(CORE ? "startle" : "annoyed"); // core: annoyed is deferred
+      yield b.goTo("startle");
       const c = world.cursor;
       const away = c ? Math.sign(b.x - c.x) || 1 : b.mirrored ? 1 : -1;
-      yield b.walkTo(b.x + away * rand(150, 260) * b.unit);
-      yield b.goTo("groom"); // composes itself, back turned
+      yield b.walkTo(b.x + away * rand(250, 450) * b.unit, "run");
+      yield b.goTo("groom"); // back turned
       yield b.wait(rand(2000, 4000));
       yield b.goTo("sit");
     },
   } satisfies Behavior,
 
-  /** Stroked back and forth: purrs (hearts, purr loop), sometimes rolls belly-up; the belly is a trap. */
+  /** Stroked, or the cursor rests on it: purrs (hearts in the purr row) while it lasts. */
   pet: {
     id: "pet",
     score: () => 0,
-    *run(cat, c) {
+    *run(cat) {
       const b = body(cat);
-      const p = b.player;
       startLoop("purr");
       try {
-        const lying = !CORE && ["sleep", "lie_down_to_sleep", "loaf", "belly_up"].includes(b.pose); // core: loaf/belly_up deferred, always sits up to purr
-        yield b.goTo(lying ? "loaf" : "purr"); // purr: eyes close in a slow blink (in the art)
-        const t0 = now();
-        let belly = 0; // when the belly went up
+        yield b.goTo("purr");
         while (m3.petting()) {
-          m3.nudge("affection", 0.5); // ~ +1.2/s while stroked
-          if (!CORE && !belly && now() - t0 > 2500 && (b.pose === "purr" || b.pose === "loaf") && chance(0.05 + 0.1 * n01(c.needs.affection))) {
-            p.goTo("belly_up");
-            yield { until: () => p.clip.id === "belly_up" && p.frame >= 2, ms: 3000 };
-            if (p.clip.id === "belly_up") {
-              p.manual = true; // hold the belly up while the strokes go on
-              belly = now();
-            }
-          } else if (belly && now() - belly > 800 && chance(0.1 + 0.25 * c.traits.chaotic)) {
-            // The trap: grabs the hand with all four paws, springs up, bats the cursor.
-            stopLoop("purr");
-            for (let i = 0; i < 6; i++) {
-              p.setFrame(i % 2 ? 3 : 2);
-              yield { ms: 140 };
-            }
-            p.preempt();
-            yield b.goTo("startle");
-            yield b.goTo("bat_cursor");
-            yield { ms: rand(1500, 2500) };
-            yield b.goTo("sit");
-            return;
-          }
+          m3.nudge("affection", 0.5); // ~ +1.2/s while petted
           yield { until: () => !m3.petting(), ms: 400 };
         }
-        if (belly) p.manual = false; // rolls back over
-        yield b.goTo(lying || belly ? "loaf" : "sit");
+        yield b.goTo("sit");
         yield b.wait(rand(1000, 2500));
       } finally {
         stopLoop("purr");
-        if (p.clip.id === "belly_up") p.manual = false;
         m3.petDone();
       }
     },
   } satisfies Behavior,
 
-  /** Picked up by the scruff: dangles (interact.ts moves it and swings it), then falls on its feet. */
+  /** Picked up by the scruff: dangles (interact.ts moves and swings it), then flies or falls and lands on its feet. */
   dragged: {
     id: "dragged",
     score: () => 0,
@@ -276,10 +276,10 @@ export const M3 = {
       const b = body(cat);
       yield b.goTo("scruff_dangle");
       yield { until: () => !m3.dragging };
-      yield { until: () => b.grounded && b.pose !== "jump" }; // falls, twists, lands
+      yield { until: () => b.grounded && b.pose !== "jump" };
       yield b.wait(rand(300, 700));
       const r = Math.random();
-      if (r < 0.2 + 0.3 * c.traits.chaotic - 0.2 * n01(c.needs.affection)) yield b.goTo(CORE ? "startle" : "annoyed");
+      if (r < 0.2 + 0.3 * c.traits.chaotic - 0.2 * n01(c.needs.affection)) yield b.goTo("startle");
       else if (r < 0.7) {
         yield b.goTo("groom"); // restores its dignity
         yield b.wait(rand(1500, 3500));
@@ -288,7 +288,7 @@ export const M3 = {
     },
   } satisfies Behavior,
 
-  /** Cursor passed close: bats at it. */
+  /** The cursor passed close to the paws: a few swats while it stays near. */
   bat: {
     id: "bat_cursor",
     score: () => 0,
@@ -297,15 +297,51 @@ export const M3 = {
       const c = world.cursor;
       if (!c) return;
       yield* turnTo(b, c.x);
-      if (CORE) {
-        // bat_cursor is deferred: a few sit_swats while the cursor stays near the paws
-        for (let i = 0; i < 3 && (i === 0 || nearPaws(b, BAT_REACH_ART * 1.5)); i++) yield b.goTo("sit_swat");
-        yield b.goTo("sit");
-      } else {
-        yield b.goTo("bat_cursor");
-        yield { until: () => !nearPaws(b, BAT_REACH_ART * 1.5), ms: rand(1500, 3000) };
+      for (let i = 0; i < 3 && (i === 0 || nearPaws(b, BAT_REACH_ART * 1.5)); i++) yield b.goTo("sit_swat");
+      yield b.goTo("sit");
+      yield b.wait(rand(800, 1800));
+    },
+  } satisfies Behavior,
+
+  /**
+   * The cursor was waved around near it: "!", runs (or walks) after it, following it as it moves. At the
+   * end: leaps at it if it is above, else pounces or swats at it, then sits.
+   */
+  chase: {
+    id: "chase",
+    score: () => 0,
+    *run(cat) {
+      const b = body(cat);
+      m3.pop("exclaim");
+      const start = world.cursor;
+      if (!start) return;
+      const gait = Math.abs(start.x - b.x) > CHASE_RUN_ART * b.unit ? "run" : "walk";
+      for (const end = now() + CHASE_MS; now() < end; ) {
+        const c = world.cursor;
+        if (!c || Math.abs(c.x - b.x) < CHASE_REACH_ART * b.unit) break;
+        if (!b.retarget(c.x)) b.walkTo(c.x, gait); // starts, or turns round to follow
+        if (!b.moving) break; // as close as this platform allows
+        yield { ms: 120 };
       }
-      yield* track(b, rand(1500, 3000), () => !world.cursor || now() - world.cursor.t > 3000);
+      m3.nudge("playfulness", -6);
+      m3.nudge("energy", -4);
+      const c = world.cursor;
+      if (!c || !b.grounded) return;
+      const above = (b.y - c.y) / b.unit;
+      if (above > LEAP_ABOVE_ART[0] && above < LEAP_ABOVE_ART[1] && Math.abs(c.x - b.x) < LEAP_NEAR_ART * b.unit) {
+        yield b.goTo("idle");
+        const [lo, hi] = b.bounds();
+        yield b.jumpTo(clamp(c.x, lo, hi), c.y + 40 * b.unit); // paws up at the cursor; gravity brings it down
+        yield { until: () => b.grounded && b.pose !== "jump", ms: 5000 };
+        yield b.goTo("idle");
+      } else if (chance(0.4) && Math.abs(c.x - b.x) > 40 * b.unit) {
+        yield* pounce(b, c.x);
+        if (world.cursor && Math.abs(world.cursor.x - b.x) < 30 * b.unit && chance(0.5)) play("chirp"); // got it
+      } else {
+        if (Math.abs(c.x - b.x) > 10 * b.unit) yield* turnTo(b, c.x);
+        yield* swats(b, 1 + Math.floor(rand(0, 2)));
+      }
+      yield b.wait(rand(800, 1800));
     },
   } satisfies Behavior,
 
@@ -359,7 +395,7 @@ export const M3 = {
             yield { ms };
           }
           const t = world.cursor ?? d;
-          yield pounce(b, t.x, 140);
+          yield pounceAt(b, t.x, 140);
         } else {
           yield* track(b, 1200, () => !laser.on || world.cursor?.t !== seen); // too high: stares up at it
           if (chance(0.3)) yield b.hop((b.mirrored ? -1 : 1) * 10 * u);
@@ -416,7 +452,7 @@ export const M3 = {
     id: "watch_typing",
     loop: true,
     score: (c: Ctx) =>
-      m3.settings().features.typingReactions && typing.steady && c.activity !== "sleep" ? 0.7 + 0.2 * c.traits.curious + 0.2 * c.traits.clingy : 0,
+      m3.settings().addons.typing && typing.steady && c.activity !== "sleep" ? 0.7 + 0.2 * c.traits.curious + 0.2 * c.traits.clingy : 0,
     *run(cat) {
       const b = body(cat);
       const c = world.cursor;
@@ -429,7 +465,7 @@ export const M3 = {
   idleNap: {
     id: "idle_nap",
     score: (c: Ctx) =>
-      m3.settings().features.typingReactions && typing.seen && typing.idleSec >= 300 && c.activity !== "sleep" ? 1.2 + 0.6 * (1 - n01(c.needs.energy)) : 0,
+      m3.settings().addons.typing && typing.seen && typing.idleSec >= 300 && c.activity !== "sleep" ? 1.2 + 0.6 * (1 - n01(c.needs.energy)) : 0,
     run: (cat, c) => napNow.run(cat, c),
   } satisfies Behavior,
 };
