@@ -31,3 +31,11 @@ venv/
 .DS_Store
 Thumbs.db
 *:Zone.Identifier
+
+# Build output of scripts/build-assets.ts
+/public/generated/
+
+# App build
+src-tauri/target/
+dist/
+node_modules/
