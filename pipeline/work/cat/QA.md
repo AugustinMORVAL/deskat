@@ -46,9 +46,10 @@
   - frame 2 vs 1: area 9107 vs 7725
 
 ## idle
-- frames from sheets [12, 12, 12, 12, 12, 12] (picked by agent)
-- areas: [7279, 7386, 7472, 7429, 7517, 7279], palette: shared
-- flags: none
+- frames from sheets [16, 16, '16.1', 16, 16, 16] (picked by agent)
+- areas: [6689, 6850, 6689, 6803, 6761, 6689], palette: shared
+- flags: 
+  - frame 6: 5 px clipped by alignment (dx -15, dy 23)
 
 ## jump
 - frames from sheets [16, '16.3', '16.2', 16, 16, 16] (picked by agent)

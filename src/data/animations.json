@@ -4,7 +4,7 @@
   "animations": [
     {
       "id": "idle",
-      "source": {"row":"iris/idle","frames":[0,2,3,2,0,4]},
+      "source": {"row":"iris/idle","frames":[0,3,3,0,0,4]},
       "frames": 6,
       "durations": [2200,90,110,90,450,900],
       "playback": "loop",
