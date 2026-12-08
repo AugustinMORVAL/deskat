@@ -29,8 +29,8 @@
   - frame 6 vs 5: area 6768 vs 5755
 
 ## groom
-- frames from sheets [3, 3, 3, 3, 3, 3] (picked by agent)
-- areas: [8712, 8607, 8764, 8587, 8304, 8453], palette: shared
+- frames from sheets [6, 6, 6, 6, 6, 6] (picked by agent)
+- areas: [6263, 6194, 6780, 6264, 6284, 6298], palette: shared
 - flags: none
 
 ## hang
@@ -93,8 +93,8 @@
 - flags: none
 
 ## purr
-- frames from sheets [2, 2, 2, 2, 2, 2] (picked by agent)
-- areas: [9292, 8982, 9070, 8752, 8892, 8926], palette: shared
+- frames from sheets [7, 7, 7, 7, 7, 7] (picked by agent)
+- areas: [6395, 6306, 6309, 6283, 6241, 6292], palette: shared
 - flags: none
 
 ## run
