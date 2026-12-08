@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "enables the default permissions",
   "windows": [
-    "main"
+    "overlay",
+    "viewer"
   ],
   "permissions": [
     "core:default"

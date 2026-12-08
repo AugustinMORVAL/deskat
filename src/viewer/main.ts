@@ -1,11 +1,9 @@
 // M0 animation viewer: every AnimationDef from animations.json playing from the generated atlas,
 // plus a strip of the objects and effects. Transforms are listed only (renderer work, M2).
-import { Application, Assets, Container, Graphics, Rectangle, Sprite, Text, Texture, type TextureSource } from "pixi.js";
-import animationsJson from "./data/animations.json";
-import { maskTexture } from "./mask";
-import type { AnimationDef, AnimationsFile, FrameSprite, SheetSprites, SpritesFile } from "./types/assets";
-
-const GEN = `${import.meta.env.BASE_URL}generated/`;
+import { Application, Container, Graphics, Sprite, Text, type Texture } from "pixi.js";
+import animationsJson from "../data/animations.json";
+import { frameTexture, loadSource, loadSprites, maskTexture, resolveAnim } from "../sprites";
+import type { AnimationDef, AnimationsFile, FrameSprite, SheetSprites } from "../types/assets";
 const ONE_SHOT_HOLD_MS = 1000;
 const SHEET_FPS = 4;
 const GAP = 12;
@@ -37,18 +35,11 @@ interface Cell {
 const opts = { scale: 1, guides: true, border: true, mirror: false, mask: false, events: true };
 
 const anims = animationsJson as AnimationsFile;
-const sprites = (await (await fetch(`${GEN}sprites.json`)).json()) as SpritesFile;
+const sprites = await loadSprites();
 
 const app = new Application();
 await app.init({ background: 0x2b2d31, resolution: devicePixelRatio, autoDensity: true, roundPixels: true });
 document.body.appendChild(app.canvas);
-
-async function loadSource(image: string): Promise<TextureSource> {
-  const tex = await Assets.load<Texture>({ src: GEN + image, data: { scaleMode: "nearest" } });
-  return tex.source;
-}
-const frameTexture = (source: TextureSource, f: FrameSprite) =>
-  new Texture({ source, frame: new Rectangle(f.x, f.y, f.w, f.h) });
 
 function makeCell(w: number, h: number, title: string, textures: Texture[], masks: FrameSprite[], durations: number[], oneShot: boolean, events: Map<number, string>, guide?: { centerX: number; baselineY: number }): Cell {
   const root = new Container();
@@ -101,20 +92,12 @@ function step(c: Cell, dt: number) {
 }
 
 function animCell(def: AnimationDef): Cell | string {
-  const [charId = "", rowId = ""] = def.source.row.split("/");
-  const ch = sprites.characters[charId];
-  const row = ch?.rows[rowId];
-  const maskRow = ch?.rows[def.mask.split("/")[1] ?? ""];
-  if (!ch || !row || !maskRow) return `${def.id}: unknown row ${def.source.row} or mask ${def.mask}`;
-  let order = def.source.frames ?? row.frames.map((_, i) => i);
-  if (def.source.reverse) order = [...order].reverse();
-  if (order.some((i) => !row.frames[i] || !maskRow.frames[i])) return `${def.id}: frame index out of range in ${def.source.row}`;
-  const frames = order.map((i) => row.frames[i]!);
-  const masks = order.map((i) => maskRow.frames[i]!);
-  const durations = def.durations ?? order.map(() => 1000 / (def.fps ?? row.fps));
+  const r = resolveAnim(def, sprites);
+  if (typeof r === "string") return r;
+  const { ch, frames, masks, durations } = r;
 
   const notes = [`${def.id}  ${def.playback}${def.mirrorable ? "" : "  no-mirror"}  ${def.anchor}`];
-  if (def.frames !== order.length) notes.push(`! frames=${def.frames} but source resolves ${order.length}`);
+  if (def.frames !== frames.length) notes.push(`! frames=${def.frames} but source resolves ${frames.length}`);
   if (def.effects?.length) notes.push(`fx: ${def.effects.map((e) => `${e.id}/${e.layer}/${e.spawn}`).join(" ")}`);
   if (def.transforms?.length) notes.push(`tf: ${def.transforms.map((t) => t.type).join(" ")}`);
   const events = new Map((def.events ?? []).map((e) => [e.frame, e.name]));

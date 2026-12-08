@@ -10,15 +10,8 @@
     "beforeBuildCommand": "pnpm build"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "desKat — animation viewer",
-        "width": 1280,
-        "height": 860,
-        "resizable": true
-      }
-    ],
+    "windows": [],
+    "macOSPrivateApi": true,
     "security": {
       "csp": null
     }
