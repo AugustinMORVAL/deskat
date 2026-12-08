@@ -1,12 +1,24 @@
-// What the cat lives on and reacts to. M2: one platform per monitor (its ground: Dock top or screen
-// bottom). M4 replaces `platformUnder` with window tops from the "world" event, adds toys.
-import type { MonitorInfo } from "../types/ipc";
+// What the cat lives on and reacts to: monitors, the window list ("world" event, ~4 Hz) turned into
+// platforms (platforms.ts), the cursor, and the toys (toys.ts keeps them in `toys`).
+import type { MonitorInfo, PermissionState, Rect, WorldSnapshot, WorldWindow } from "../types/ipc";
 import type { Platform, Toy } from "./brain";
+import { buildPlatforms, platformUnder, type Plat } from "./platforms";
+
+const INTERP_MS = 250; // windows glide between 4 Hz snapshots (riding stays smooth)
 
 export const world = {
   monitors: [] as MonitorInfo[],
   cursor: null as { x: number; y: number; t: number } | null, // last global cursor position + when
-  toys: [] as Toy[], // M4: yarn, box, bowl, knick-knacks
+  toys: [] as Toy[], // yarn, box, bowl, knick-knacks (toys.ts)
+  windows: [] as WorldWindow[], // latest snapshot, front to back
+  windowsPermission: "unknown" as PermissionState,
+  features: { windowWalking: true, multiMonitor: true }, // from Settings, set every step
+  platforms: [] as Plat[],
+  edgeSlack: 0, // logical px floors/Docks extend past their ends (a behavior walking offscreen to peek)
+  shown: new Map<number, Rect>(), // interpolated window bounds
+  _from: new Map<number, Rect>(),
+  _t0: -Infinity,
+  _key: "",
 
   monitor(id: string): MonitorInfo | undefined {
     return this.monitors.find((m) => m.id === id);
@@ -27,9 +39,40 @@ export const world = {
     }
     return best;
   },
-  /** The highest walkable surface at or below the feet. M2: the ground of the monitor under them. */
-  platformUnder(x: number, y: number, monitorId: string): Platform | null {
-    const m = this.monitor(monitorId) ?? this.monitorAt(x, y - 1);
-    return m ? { id: `ground-${m.id}`, y: m.groundY, x0: m.frame.x, x1: m.frame.x + m.frame.w, monitorId: m.id } : null;
+  /** Whether a point is on some monitor. */
+  onScreen(x: number, y: number): boolean {
+    return this.monitors.some((m) => x >= m.frame.x && x < m.frame.x + m.frame.w && y >= m.frame.y && y < m.frame.y + m.frame.h);
+  },
+
+  setSnapshot(s: WorldSnapshot, now: number) {
+    this._from = new Map([...this.shown]);
+    this.windows = s.windows;
+    this.windowsPermission = s.windowsPermission;
+    this._t0 = now;
+    this._key = "";
+  },
+  /** Interpolates window bounds and rebuilds platforms when something changed; true while windows glide. */
+  update(now: number): boolean {
+    const k = Math.min(1, (now - this._t0) / INTERP_MS);
+    const key = `${this.monitors.map((m) => `${m.id}${JSON.stringify(m.frame)}${JSON.stringify(m.dock)}`).join()}|${this.features.windowWalking}${this.features.multiMonitor}`;
+    if (k >= 1 && key === this._key) return false;
+    this._key = k >= 1 ? key : "";
+    const shown = new Map<number, Rect>();
+    const wins = this.windows.map((w) => {
+      const a = this._from.get(w.id) ?? w.bounds;
+      const b = w.bounds;
+      const r = { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, w: a.w + (b.w - a.w) * k, h: a.h + (b.h - a.h) * k };
+      shown.set(w.id, r);
+      return { ...w, bounds: r };
+    });
+    this.shown = shown;
+    const mons = this.features.multiMonitor ? this.monitors : this.monitors.filter((m) => m === this.primary());
+    this.platforms = buildPlatforms(mons, this.features.windowWalking ? wins : []);
+    return k < 1;
+  },
+  /** The highest walkable surface at or below the feet (`monitorId` kept for callers; platforms span all monitors). */
+  platformUnder(x: number, y: number, _monitorId?: string): Platform | null {
+    if (!this.platforms.length) this.update(performance.now());
+    return platformUnder(this.platforms, x, y, this.edgeSlack);
   },
 };

@@ -3,6 +3,7 @@
 import type { CatApi, Gait, Platform, Wait } from "./brain";
 import { STRIDE, eventFrame, type Clip } from "./clips";
 import type { Activity } from "./needs";
+import { launch } from "./platforms";
 import { Player } from "./player";
 
 const SPEED_JITTER = 0.15; // each walk picks its cruise speed within +-15%
@@ -30,10 +31,15 @@ export class Cat implements CatApi {
   readonly player: Player<Clip>;
   readonly listeners: ((event: string, clip: Clip) => void)[] = []; // frame events (M3: swat_hit...)
   onUngrounded = () => {}; // the platform vanished or dropped below the feet
+  pinned = false; // M4: body held in place by a behavior (hanging, climbing, startled): no ground following
+  overhang = 0; // M4: art px `range` extends past the platform ends (walking offscreen to peek)
+  held = false; // M3: dragged by the scruff (see hold)
+  tilt = 0; // M3: extra screen-space rotation (radians) about the clip's anchor: scruff pendulum, fall twist, stalk wiggle
 
   private move: Move | null = null;
   private turn: { ms: number; left: boolean } | null = null;
-  private jump: { tx: number; ty: number } | null = null; // planned or in flight
+  // planned or in flight; free = not clamped to the platform (jumps between platforms, falls), hang = catch a ledge at (tx, ty)
+  private jump: { tx: number; ty: number; free?: boolean; hang?: boolean } | null = null;
   private air: Air | null = null;
   private landing = false;
 
@@ -58,8 +64,8 @@ export class Cat implements CatApi {
     const ch = this.player.clip.ch;
     const p = this.platform;
     if (!p) return [this.x, this.x];
-    const lo = p.x0 + ch.centerX * this.unit;
-    const hi = p.x1 - (ch.frameWidth - ch.centerX) * this.unit;
+    const lo = p.x0 + (ch.centerX - this.overhang) * this.unit;
+    const hi = p.x1 - (ch.frameWidth - ch.centerX - this.overhang) * this.unit;
     return lo <= hi ? [lo, hi] : [(p.x0 + p.x1) / 2, (p.x0 + p.x1) / 2];
   }
   activity(): Activity {
@@ -119,6 +125,23 @@ export class Cat implements CatApi {
     return { until: () => !this.jump, ms: 10_000 };
   }
 
+  /** M4: parabolic jump to any point (another platform); `hang` catches the ledge with the paws at (tx, ty). */
+  jumpTo(tx: number, ty: number, opts: { hang?: boolean; pose?: string } = {}): Wait {
+    if (!this.grounded) return {};
+    this.move = null;
+    this.jump = { tx, ty, free: true, hang: opts.hang };
+    if (!this.player.goTo(opts.pose ?? "jump")) this.jump = null;
+    return { until: () => !this.jump, ms: 10_000 };
+  }
+
+  /** M4: re-entry from offscreen (never on screen): stops motion and physics, stands at (x, y). */
+  place(x: number, y: number) {
+    this.move = this.turn = this.air = this.jump = null;
+    this.landing = this.pinned = false;
+    [this.x, this.y] = [x, y];
+    this.player.force("idle");
+  }
+
   // ---------- control from main / interrupts ----------
   /** A higher-priority interrupt: drop motion and leave the current one-shot now (physics continue). */
   preempt() {
@@ -134,19 +157,28 @@ export class Cat implements CatApi {
   /** Platform gone: fall with gravity from the current spot, land on whatever is below. */
   fall() {
     if (this.air) return;
+    this.pinned = false;
     this.move = null;
     this.turn = null;
-    this.jump = { tx: this.x, ty: Infinity };
+    this.jump = { tx: this.x, ty: Infinity, free: true };
     const land = eventFrame(this.lib.get("jump")!, "land");
     this.player.force("jump", Math.max(0, land - 1));
     this.player.manual = true;
     this.air = { vx: 0, vy: 0, vy0: 0 };
   }
 
+  /** M3 drag: held by the scruff, the body follows the cursor (interact.ts): no motion, no physics. */
+  hold(on: boolean) {
+    this.held = on;
+    this.move = this.turn = this.air = this.jump = null;
+    this.landing = false;
+  }
+
   /** Advances body + pose; returns ms until the next needed update (0 = every display frame). */
   update(dt: number): number {
     const s = Math.min(dt, 100) / 1000; // a suspended window must not teleport the cat
     const p = this.player;
+    if (this.held) return p.update(dt); // M3: interact.ts places it
     if (this.air) return this.fly(dt, s);
     if (this.landing && p.done) {
       this.landing = false;
@@ -184,7 +216,7 @@ export class Cat implements CatApi {
     } else next = Math.min(next, p.update(dt));
     // Ground following: ride a rising platform, fall when it drops away or vanishes.
     const gy = this.platform?.y;
-    if (!this.jump) {
+    if (!this.jump && !this.pinned) {
       if (gy === undefined || gy > this.y + 1) this.onUngrounded();
       else if (gy < this.y) this.y = gy;
     }
@@ -195,11 +227,9 @@ export class Cat implements CatApi {
     if (this.air) return;
     const plan = this.jump ?? { tx: this.x + (this.mirrored ? -30 : 30) * this.unit, ty: this.y };
     this.jump = plan;
-    const g = GRAVITY_ART * this.unit;
-    const apex = Math.min(this.y, plan.ty) - HOP_APEX_ART * this.unit;
-    const vy0 = Math.sqrt(2 * g * (this.y - apex));
-    const t = vy0 / g + Math.sqrt((2 * (plan.ty - apex)) / g);
-    this.air = { vx: (plan.tx - this.x) / t, vy: -vy0, vy0 };
+    const l = launch(this.x, this.y, plan.tx, plan.ty, GRAVITY_ART * this.unit, HOP_APEX_ART * this.unit);
+    this.air = { vx: l.vx, vy: l.vy, vy0: -l.vy };
+    this.pinned = false;
     if (plan.tx !== this.x) this.mirrored = plan.tx < this.x;
     this.player.manual = true;
   }
@@ -210,9 +240,20 @@ export class Cat implements CatApi {
     a.vy += GRAVITY_ART * this.unit * s;
     this.x += a.vx * s;
     this.y += a.vy * s;
-    const [lo, hi] = this.range;
-    this.x = Math.min(hi, Math.max(lo, this.x));
+    const j = this.jump;
+    if (!j?.free) {
+      const [lo, hi] = this.range;
+      this.x = Math.min(hi, Math.max(lo, this.x));
+    }
     p.update(dt);
+    if (j?.hang && a.vy > 0 && this.y >= j.ty) {
+      // Caught the ledge: hang there (the behavior climbs up or drops).
+      [this.x, this.y] = [j.tx, j.ty];
+      this.air = this.jump = null;
+      this.pinned = true;
+      p.force("hang");
+      return 0;
+    }
     const takeOff = Math.max(0, eventFrame(p.clip, "take_off"));
     const land = eventFrame(p.clip, "land");
     const gy = this.platform?.y;

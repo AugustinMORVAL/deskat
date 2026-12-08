@@ -12,7 +12,7 @@ export function mountDebug({ brain, cat, ctx, wake }: { brain: Brain; cat: Cat; 
   const bar = document.createElement("div");
   panel.style.cssText = "position:fixed;left:8px;top:8px;font:11px/1.35 monospace;color:#eee;background:#000a;padding:8px;border-radius:6px;z-index:9";
   out.style.margin = "0";
-  for (const name of [...behaviors.map((b) => b.id), "menu:nap", "menu:feed", "menu:quit"]) {
+  for (const name of [...behaviors.map((b) => b.id), "menu:nap", "menu:feed", "menu:laser", "menu:yarn", "menu:box", "menu:summon", "menu:knick", "menu:quit"]) {
     const b = document.createElement("button");
     b.textContent = name;
     b.style.cssText = "font:10px monospace;margin:2px";
@@ -29,6 +29,12 @@ export function mountDebug({ brain, cat, ctx, wake }: { brain: Brain; cat: Cat; 
 
   setInterval(() => {
     const m = world.primary();
+    for (const o of world.monitors.filter((o) => !o.primary)) {
+      const f = o.frame; // ?mon2: the fake second screen
+      let el = document.getElementById(`mon-${o.id}`);
+      if (!el) document.body.prepend((el = Object.assign(document.createElement("div"), { id: `mon-${o.id}` })));
+      el.style.cssText = `position:fixed;left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px;background:#434c5e;outline:1px dashed #fff5`;
+    }
     if (m.dock) dock.style.cssText = `position:fixed;left:${m.dock.x}px;top:${m.dock.y}px;width:${m.dock.w}px;height:${m.dock.h}px;background:#fff3;border-radius:14px 14px 0 0`;
     const bars = (v: number) => "#".repeat(Math.round(v / 5)).padEnd(20, ".");
     const n = ctx.needs;

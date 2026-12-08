@@ -4,11 +4,13 @@ import animationsJson from "../data/animations.json";
 import { loadSource, loadSprites } from "../sprites";
 import type { AnimationsFile } from "../types/assets";
 import type { CursorPos, MenuAction, MonitorInfo, OverlayInfo, Settings } from "../types/ipc";
-import { fallBehavior, napNow } from "./behaviors";
+import { napNow } from "./behaviors";
+import { initM4 } from "./behaviors-m4";
 import { Brain, PRIORITY, type Ctx } from "./brain";
 import { Cat } from "./cat";
 import { buildClips } from "./clips";
 import { host, inTauri } from "./host";
+import { mountInteract } from "./interact";
 import { NEEDS0, NEUTRAL, dayActivity, drift, offline, parseNeeds, rollTraits, type Needs } from "./needs";
 import { CatRenderer, PAD } from "./render";
 import { runSecondary } from "./secondary";
@@ -89,20 +91,18 @@ async function runPrimary() {
     if (moved || monId !== lastSave.monId || c.now - lastSave.t > SAVE_EVERY_MS) void save();
   };
   const brain = new Brain(cat, ctx, refresh, () => cat.preempt());
-  cat.onUngrounded = () => {
-    brain.interrupt(fallBehavior, PRIORITY.WORLD);
-    cat.fall();
-  };
+  // M4: platforms, riding/falling (owns cat.onUngrounded), toys, world behaviors, menu feed/yarn/box/summon
+  const m4 = await initM4({ cat, brain, ctx, settings: () => settings, wake: () => wake(), sprites, canvas: renderer.app.canvas, origin: () => info.monitor.frame });
 
   // ---------- outputs: hit region and secondary draw lists, only on change ----------
   let lastHit = "";
   let lastMask: unknown = null;
   const syncHit = () => {
     const mask = cat.player.clip.masks[cat.player.frame]!;
-    const key = `${renderer.cellX},${renderer.cellY},${cat.unit},${cat.mirrored}`;
+    const key = `${renderer.cellX},${renderer.cellY},${cat.unit},${cat.mirrored}|${m4.hitKey()}`;
     if (key === lastHit && mask === lastMask) return;
     // The mask (~5 KB) is only sent when the frame changes; moves send the position alone.
-    host.setHitRegions([{ id: "cat", x: renderer.cellX, y: renderer.cellY, scale: cat.unit, mirrored: cat.mirrored, maskW: mask.w, maskH: mask.h, ...(mask !== lastMask ? { mask: mask.mask } : {}) }]);
+    host.setHitRegions([{ id: "cat", x: renderer.cellX, y: renderer.cellY, scale: cat.unit, mirrored: cat.mirrored, maskW: mask.w, maskH: mask.h, ...(mask !== lastMask ? { mask: mask.mask } : {}) }, ...m4.hitRegions()]);
     lastHit = key;
     lastMask = mask;
   };
@@ -116,7 +116,7 @@ async function runPrimary() {
       if (m.primary) continue;
       const f = m.frame;
       const over = x0 < f.x + f.w && x0 + side > f.x && y0 < f.y + f.h && y0 + side > f.y;
-      const items = over ? renderer.drawItems(cat) : [];
+      const items = [...m4.drawItems(m, "back"), ...(over ? renderer.drawItems(cat) : []), ...m4.drawItems(m, "front")];
       const key = JSON.stringify(items);
       if (key !== (drawn.get(m.id) ?? "[]")) host.emitDraw(m.id, { items });
       drawn.set(m.id, key);
@@ -132,10 +132,12 @@ async function runPrimary() {
     const now = performance.now();
     const dt = now - last;
     last = now;
+    if (!cat.held) monId = settings.features.multiMonitor ? world.monitorAt(cat.x, cat.y - 1).id : world.primary().id; // M4: follows the cat across screens
     const mon = world.monitor(monId) ?? world.primary();
     cat.unit = settings.zoom / mon.scaleFactor;
+    const gliding = m4.beforeStep(now);
     cat.platform = world.platformUnder(cat.x, cat.y, monId);
-    const next = Math.min(brain.update(now), cat.update(dt), renderer.present(cat, dt, info.monitor.frame));
+    const next = Math.min(brain.update(now), interact.update(dt), cat.update(dt), renderer.present(cat, dt, info.monitor.frame), m4.step(now, dt, gliding));
     syncHit();
     syncDraw();
     if (next <= 16) raf = requestAnimationFrame(step);
@@ -150,6 +152,7 @@ async function runPrimary() {
 
   // ---------- backend events ----------
   host.on<CursorPos>("cursor", (p) => (world.cursor = { x: p.x, y: p.y, t: performance.now() })); // read at brain ticks; no wake
+  const interact = mountInteract({ cat, brain, ctx, renderer, frame: () => info.monitor.frame, settings: () => settings, wake, relocate: () => void (monId = settings.features.multiMonitor ? world.monitorAt(cat.x, cat.y - 1).id : world.primary().id) }); // M3, after the cursor listener above
   host.on<Settings>("settings-changed", (s) => {
     settings = s;
     if (!s.features.multiMonitor && monId !== world.primary().id) place(cat.x, world.primary());
@@ -176,8 +179,8 @@ async function runPrimary() {
   host.on<MenuAction>("menu", (a) => {
     if (a === "quit") void save().then(() => host.readyToQuit());
     else if (a === "nap") brain.interrupt(napNow, PRIORITY.USER);
-    else if (a === "feed") needs.hunger = Math.max(0, needs.hunger - 60); // M4: the bowl appears and the cat eats
-    // "yarn" | "box" | "laser" | "summon": M3/M4. "pause" | "settings": handled by Rust.
+    else m4.menu(a); // M4: feed (bowl), yarn, box, summon
+    // "laser": M3. "pause" | "settings": handled by Rust.
     wake();
   });
   if (!inTauri) addEventListener("pagehide", () => void save());

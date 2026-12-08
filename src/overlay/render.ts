@@ -131,8 +131,10 @@ export class CatRenderer {
     this.last.frame = p.frame;
 
     const tf = transformState(c, p.frame, p.clipT, p.frameT0);
+    tf.rot += (Math.round(((cat.mirrored ? -cat.tilt : cat.tilt) * 360) / Math.PI) * Math.PI) / 360; // M3 tilt, screen space, 0.5 deg steps
     this.cellX = snap(cat.x - ch.centerX * u);
-    this.cellY = snap(cat.y - ch.baselineY * u);
+    // bottom_edge (peek): the cell's bottom edge sits on the feet line (the ledge it peeks over)
+    this.cellY = snap(cat.y - (c.def.anchor === "bottom_edge" ? ch.frameHeight : ch.baselineY) * u);
     const key = `${c.id}:${p.frame}|${cat.mirrored}|${tf.dx},${tf.dy},${tf.sx},${tf.sy},${tf.rot}`;
     if (key !== this.last.key || this.particles.length) {
       this.sprite.texture = c.textures[p.frame]!;
