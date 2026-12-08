@@ -1,7 +1,7 @@
 // Runnable check for the M2 brain logic: `pnpm exec tsx scripts/brain.check.ts`.
 import assert from "node:assert/strict";
 import animationsJson from "../src/data/animations.json";
-import { behaviors, select, type Ctx } from "../src/overlay/brain";
+import { Brain, PRIORITY, behaviors, select, type Behavior, type CatApi, type Ctx } from "../src/overlay/brain";
 import "../src/overlay/behaviors";
 import { findPath } from "../src/overlay/graph";
 import { NEEDS0, OFFLINE_CAP_H, OFFLINE_MAX_DELTA, drift, offline, type Activity, type Needs } from "../src/overlay/needs";
@@ -73,5 +73,14 @@ const week = offline(NEEDS0, 7 * 24 * 3.6e6);
 assert.deepEqual(week, offline(NEEDS0, OFFLINE_CAP_H * 3.6e6), "offline time is capped");
 for (const k of Object.keys(NEEDS0) as (keyof Needs)[]) assert.ok(Math.abs(week[k] - NEEDS0[k]) <= OFFLINE_MAX_DELTA, `${k} moved too much offline`);
 assert.deepEqual(offline(NEEDS0, -5000), NEEDS0, "clock going backwards changes nothing");
+
+// 5. M5 quiet (full-screen / meeting) outranks clicks and menu actions; only a drag beats it
+const idle = (id: string): Behavior => ({ id, score: () => 0, *run() { yield { until: () => false }; } });
+const brain = new Brain({} as CatApi, ctx(), () => {}, () => {}, []);
+const quiet = idle("meeting_nap");
+assert.ok(brain.interrupt(quiet, PRIORITY.QUIET));
+assert.equal(brain.interrupt(idle("click"), PRIORITY.USER), false, "a click must not wake it in a meeting");
+assert.equal(brain.current?.b, quiet);
+assert.ok(brain.interrupt(idle("dragged"), PRIORITY.DRAG), "picking it up still works");
 
 console.log(`brain.check ok: ${picked.size} behaviors picked over 1000 ticks`);

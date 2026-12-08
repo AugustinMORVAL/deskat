@@ -12,6 +12,9 @@ export const world = {
   toys: [] as Toy[], // yarn, box, bowl, knick-knacks (toys.ts)
   windows: [] as WorldWindow[], // latest snapshot, front to back
   windowsPermission: "unknown" as PermissionState,
+  fullScreen: [] as string[], // monitor ids showing a full-screen app (M5)
+  meeting: false, // camera or microphone in use (M5)
+  paused: false, // tray "Pause": the simulation loop is stopped (main.ts)
   features: { windowWalking: true, multiMonitor: true }, // from Settings, set every step
   platforms: [] as Plat[],
   edgeSlack: 0, // logical px floors/Docks extend past their ends (a behavior walking offscreen to peek)
@@ -48,6 +51,8 @@ export const world = {
     this._from = new Map([...this.shown]);
     this.windows = s.windows;
     this.windowsPermission = s.windowsPermission;
+    this.fullScreen = s.fullScreenMonitors ?? [];
+    this.meeting = !!s.meeting;
     this._t0 = now;
     this._key = "";
   },

@@ -90,6 +90,19 @@ impl Regions {
     pub fn hit(&self, x: f64, y: f64) -> bool {
         self.0.values().any(|m| m.hit(x, y))
     }
+
+    /// Point within `r` logical points of some region's cell box (empty set: false).
+    pub fn near(&self, x: f64, y: f64, r: f64) -> bool {
+        self.0.values().any(|m| {
+            let (w, h) = (m.w as f64 * m.scale, m.h as f64 * m.scale);
+            x > m.x - r && x < m.x + w + r && y > m.y - r && y < m.y + h + r
+        })
+    }
+
+    /// Centre of region `id`'s cell box (perf harness).
+    pub fn centre(&self, id: &str) -> Option<(f64, f64)> {
+        self.0.get(id).map(|m| (m.x + m.w as f64 * m.scale / 2.0, m.y + m.h as f64 * m.scale / 2.0))
+    }
 }
 
 #[cfg(test)]

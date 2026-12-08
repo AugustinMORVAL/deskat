@@ -2,6 +2,7 @@
 // peeking past screen edges, riding moving windows and startled falls, never lost offscreen,
 // multi-monitor summon, and the toys: knick-knacks, yarn ball, cardboard box, food bowl.
 // main.ts calls initM4 once and the returned hooks every step.
+import { setMuted } from "../sound";
 import { GEN } from "../sprites";
 import type { SpritesFile } from "../types/assets";
 import type { DrawItem, HitRegion, MonitorInfo, Settings, WorldSnapshot } from "../types/ipc";
@@ -42,11 +43,12 @@ let rideWin: number | undefined; // window the cat stood on last step (its loss 
 let ride: { id: number; x: number; y: number } | null = null;
 
 // ---------- geometry helpers ----------
+const fs = (monitorId: string) => world.fullScreen.includes(monitorId); // M5: a full-screen app is showing there
 const u = () => body.unit;
 const cell = () => body.player.clip.ch;
 const curPlat = () => body.platform as Plat | null;
 const targets = (): JumpTarget[] =>
-  body.grounded && !body.pinned && !body.held ? reachable(world.platforms, curPlat(), body.x, body.y, u(), cell().centerX, cell().frameWidth - cell().centerX) : [];
+  body.grounded && !body.pinned && !body.held ? reachable(world.platforms, curPlat(), body.x, body.y, u(), cell().centerX, cell().frameWidth - cell().centerX).filter((j) => !fs(j.p.monitorId)) : [];
 const platOf = (t: ToyObj) => platformUnder(world.platforms, t.x, t.y);
 const samePlat = (p: Plat | null) => !!p && curPlat()?.id === p.id;
 const live = (kind: ToyKind) => (toys?.list ?? []).filter((t) => t.kind === kind && !t.ghost && !t.fade);
@@ -215,6 +217,7 @@ const summon: Behavior = {
     let m = cur ? world.monitorAt(cur.x, cur.y) : world.primary();
     if (!settings().features.multiMonitor) m = world.primary();
     const here = world.monitorAt(body.x, body.y - 1);
+    if (fs(m.id)) m = here; // never onto a full-screen app: comes over on its own screen instead
     const p = curPlat();
     const spans = !!p && p.x0 < m.frame.x + m.frame.w && p.x1 > m.frame.x; // already on a surface reaching that screen
     try {
@@ -427,6 +430,61 @@ const eat: Behavior = {
   },
 };
 
+// ---------- M5: never interrupt my work (PLAN §7) ----------
+let hidden = false; // napping out of sight: main draws no cat and sends no cat hit region
+
+/** Nearest monitor the cat may live on that shows no full-screen app. */
+const freeMonitor = () =>
+  (settings().features.multiMonitor ? world.monitors : [world.primary()])
+    .filter((m) => !fs(m.id))
+    .sort((a, b) => Math.abs(a.frame.x + a.frame.w / 2 - body.x) - Math.abs(b.frame.x + b.frame.w / 2 - body.x))[0];
+
+/** A full-screen app on the cat's screen: walks to a free screen, else out of sight to nap until it ends, then walks back in. */
+const hideFromFullScreen: Behavior = {
+  id: "hide_fullscreen",
+  score: () => 0,
+  *run(cat) {
+    try {
+      yield { until: () => body.grounded && body.pose !== "jump", ms: 5000 };
+      const here = world.monitorAt(body.x, body.y - 1);
+      let to = freeMonitor();
+      const f = here.frame;
+      let dir = to ? (to.frame.x + to.frame.w / 2 > f.x + f.w / 2 ? 1 : -1) : body.x < f.x + f.w / 2 ? -1 : 1;
+      const open = (d: number) => !world.onScreen(d > 0 ? f.x + f.w + 3 : f.x - 3, f.y + f.h - 3); // no screen beyond that edge
+      if (!to && !open(dir) && open(-dir)) dir = -dir;
+      yield* leave(cat, here, dir);
+      if (!to) {
+        hidden = true; // even if no edge led out of sight
+        yield cat.goTo("sleep");
+        yield { until: () => !fs(here.id) || !!freeMonitor() };
+        to = freeMonitor();
+        hidden = false;
+        if (!to) return;
+      }
+      yield* enter(cat, to, to.frame.x + to.frame.w / 2 > body.x);
+    } finally {
+      hidden = false;
+      offEdge(false);
+    }
+  },
+};
+
+/** Camera or mic in use: stays put and sleeps until the meeting is over. */
+const meetingNap: Behavior = {
+  id: "meeting_nap",
+  score: () => 0,
+  *run(cat) {
+    while (world.meeting) {
+      yield { until: () => body.grounded && !body.pinned && body.pose !== "jump", ms: 5000 };
+      yield cat.goTo("sleep");
+      yield { until: () => !world.meeting, ms: body.pose === "sleep" ? 60_000 : 2000 }; // not asleep yet (fell, ...): try again
+    }
+    yield cat.wait(rand(800, 2500));
+    yield cat.goTo("stretch");
+    yield cat.goTo("idle");
+  },
+};
+
 export const M4_BEHAVIORS = [explore, peek, knockOff, chaseYarn, sitInBox, eat];
 register(...M4_BEHAVIORS);
 
@@ -442,7 +500,7 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
   const front = layer();
   o.canvas.before(back); // toys behind the cat, the box's front layer over it
   o.canvas.after(front);
-  const t = new Toys(() => settings().zoom, o.origin, { back, front }, (on) => host.setCapture(on), o.wake);
+  const t = new Toys(() => settings().zoom, o.origin, { back, front }, (on) => host.setCapture("toy", on), o.wake);
   await t.load(o.sprites, GEN);
   toys = t;
   t.hidden = (x) => x.busy && ((x.kind === "box" && body.pose === "sit_in_box") || (x.kind === "bowl" && body.pose === "eat"));
@@ -535,6 +593,27 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
   let nextBox = performance.now() + rand(15, 40) * MIN;
   let nextCheck = 0;
 
+  // M5: full-screen / meeting guard, every step. True while the cat must keep quiet.
+  let muted = "";
+  let kicked = false; // a quiet behavior just took over: step again right away
+  const guardWork = (now: number): boolean => {
+    const key = `${world.meeting}${world.fullScreen.length > 0}`;
+    if (key !== muted) {
+      muted = key;
+      setMuted("meeting", world.meeting);
+      setMuted("fullscreen", world.fullScreen.length > 0);
+    }
+    for (const x of t.list) if (!x.busy && !x.held && fs(world.monitorAt(x.x, x.y - 1).id)) x.expires = Math.min(x.expires, now); // nothing drawn over it
+    const cur = brain.current?.b;
+    if (cur === hideFromFullScreen) return true;
+    if (fs(world.monitorAt(body.x, body.y - 1).id) && !body.held) {
+      kicked = brain.interrupt(hideFromFullScreen, PRIORITY.QUIET);
+      return true;
+    }
+    if (world.meeting && cur !== meetingNap) kicked = brain.interrupt(meetingNap, PRIORITY.QUIET);
+    return world.meeting;
+  };
+
   const lost = () => {
     if (body.held || world.edgeSlack || brain.current?.b === backIn) return false;
     const bottom = Math.max(...world.monitors.map((m) => m.frame.y + m.frame.h));
@@ -575,20 +654,22 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
     /** Toys, spawns, the offscreen watchdog; returns ms until the next needed step. */
     step(now: number, dt: number, gliding: boolean): number {
       const f = settings().features;
+      const quiet = guardWork(now);
       if (now > nextKnick) {
         nextKnick = now + rand(3, 9) * MIN;
-        if (f.knickKnacks && KNICKS.flatMap(live).length < 2) spawnKnick();
+        if (f.knickKnacks && !quiet && KNICKS.flatMap(live).length < 2) spawnKnick();
       }
       if (!f.knickKnacks) for (const k of KNICKS.flatMap(live)) if (!k.knocked) k.expires = Math.min(k.expires, now);
       if (now > nextBox) {
         nextBox = now + rand(20, 45) * MIN;
-        if (!one("box") && chance(0.5)) spawnBox();
+        if (!one("box") && !quiet && chance(0.5)) spawnBox();
       }
       if (now > nextCheck) {
         nextCheck = now + 1000;
         if (lost()) brain.interrupt(backIn, PRIORITY.WORLD);
       }
       const next = t.step(now, dt);
+      if (kicked) return (kicked = false), 0;
       return Math.min(next, gliding ? 0 : nextCheck - now);
     },
     /** Menu actions handled here (feed, yarn, box, summon; "knick" from the debug panel). */
@@ -606,6 +687,8 @@ export async function initM4(o: { cat: Cat; brain: Brain; ctx: Ctx; settings: ()
       o.wake();
       return true;
     },
+    /** M5: the cat naps out of sight (full-screen app): draw nothing, no cat hit region. */
+    hidden: () => hidden,
     hitKey: () => t.hitKey(),
     hitRegions: (): HitRegion[] => t.hitRegions(),
     drawItems: (m: MonitorInfo, layer: "back" | "front"): DrawItem[] => t.drawItems(m, layer),

@@ -2,6 +2,7 @@
 // draws the cat; secondary overlays only render the DrawLists the primary sends them.
 import animationsJson from "../data/animations.json";
 import { loadSource, loadSprites } from "../sprites";
+import { randomTraits, withDefaults } from "../settings/defaults";
 import type { AnimationsFile } from "../types/assets";
 import type { CursorPos, MenuAction, MonitorInfo, OverlayInfo, Settings } from "../types/ipc";
 import { napNow } from "./behaviors";
@@ -11,7 +12,7 @@ import { Cat } from "./cat";
 import { buildClips } from "./clips";
 import { host, inTauri } from "./host";
 import { mountInteract } from "./interact";
-import { NEEDS0, NEUTRAL, dayActivity, drift, offline, parseNeeds, rollTraits, type Needs } from "./needs";
+import { NEEDS0, NEUTRAL, dayActivity, drift, offline, parseNeeds, type Needs } from "./needs";
 import { CatRenderer, PAD } from "./render";
 import { runSecondary } from "./secondary";
 import { world } from "./world";
@@ -28,16 +29,11 @@ else await runSecondary(info);
 
 async function runPrimary() {
   // ---------- settings (first launch: roll the personality and save it) ----------
-  const defaults = (): Settings => ({
-    zoom: 1, speed: 1, traits: rollTraits(), needsEnabled: true,
-    features: { cursorGames: true, windowWalking: true, typingReactions: true, multiMonitor: true, knickKnacks: true },
-    sound: { enabled: false, volume: 0.5 }, launchAtLogin: false,
-  });
   const loaded = await host.loadSettings();
   const traitsOk = (t: unknown) => !!t && ["lazy", "curious", "clingy", "chaotic"].every((k) => typeof (t as Record<string, unknown>)[k] === "number");
-  let settings: Settings = { ...defaults(), ...(loaded ?? {}) };
+  let settings: Settings = withDefaults(loaded); // older/partial files get the missing fields
   if (!loaded || !traitsOk(loaded.traits)) {
-    settings.traits = rollTraits();
+    settings.traits = randomTraits(); // same roll as the settings window's Re-roll
     await host.saveSettings(settings);
   }
 
@@ -98,6 +94,13 @@ async function runPrimary() {
   let lastHit = "";
   let lastMask: unknown = null;
   const syncHit = () => {
+    if (m4.hidden()) {
+      // M5: napping out of sight: no cat region (toys keep theirs)
+      const key = `hidden|${m4.hitKey()}`;
+      if (key !== lastHit) host.setHitRegions(m4.hitRegions());
+      [lastHit, lastMask] = [key, null];
+      return;
+    }
     const mask = cat.player.clip.masks[cat.player.frame]!;
     const key = `${renderer.cellX},${renderer.cellY},${cat.unit},${cat.mirrored}|${m4.hitKey()}`;
     if (key === lastHit && mask === lastMask) return;
@@ -115,7 +118,7 @@ async function runPrimary() {
     for (const m of world.monitors) {
       if (m.primary) continue;
       const f = m.frame;
-      const over = x0 < f.x + f.w && x0 + side > f.x && y0 < f.y + f.h && y0 + side > f.y;
+      const over = !m4.hidden() && x0 < f.x + f.w && x0 + side > f.x && y0 < f.y + f.h && y0 + side > f.y;
       const items = [...m4.drawItems(m, "back"), ...(over ? renderer.drawItems(cat) : []), ...m4.drawItems(m, "front")];
       const key = JSON.stringify(items);
       if (key !== (drawn.get(m.id) ?? "[]")) host.emitDraw(m.id, { items });
@@ -129,6 +132,7 @@ async function runPrimary() {
   let raf = 0;
   const step = () => {
     timer = raf = 0;
+    if (world.paused) return; // tray "Pause": no simulation at all until unpaused (menu handler below)
     const now = performance.now();
     const dt = now - last;
     last = now;
@@ -137,9 +141,13 @@ async function runPrimary() {
     cat.unit = settings.zoom / mon.scaleFactor;
     const gliding = m4.beforeStep(now);
     cat.platform = world.platformUnder(cat.x, cat.y, monId);
-    const next = Math.min(brain.update(now), interact.update(dt), cat.update(dt), renderer.present(cat, dt, info.monitor.frame), m4.step(now, dt, gliding));
+    const hidden = m4.hidden(); // M5: out of sight (full-screen app): nothing to draw
+    const vis = hidden ? "hidden" : "";
+    if (renderer.app.canvas.style.visibility !== vis) renderer.app.canvas.style.visibility = vis;
+    let next = Math.min(brain.update(now), interact.update(dt), cat.update(dt), hidden ? Infinity : renderer.present(cat, dt, info.monitor.frame), m4.step(now, dt, gliding));
     syncHit();
     syncDraw();
+    if (location.search.includes("X1")) next = Math.max(next, 1000); // TEMP-PERF
     if (next <= 16) raf = requestAnimationFrame(step);
     else if (next < Infinity) timer = window.setTimeout(step, next);
     else timer = window.setTimeout(step, 1000); // never fully idle: the brain still ticks
@@ -153,9 +161,15 @@ async function runPrimary() {
   // ---------- backend events ----------
   host.on<CursorPos>("cursor", (p) => (world.cursor = { x: p.x, y: p.y, t: performance.now() })); // read at brain ticks; no wake
   const interact = mountInteract({ cat, brain, ctx, renderer, frame: () => info.monitor.frame, settings: () => settings, wake, relocate: () => void (monId = settings.features.multiMonitor ? world.monitorAt(cat.x, cat.y - 1).id : world.primary().id) }); // M3, after the cursor listener above
+  // Every field applies live: zoom/speed/traits/needs/features are read each step or brain tick
+  // (cat.unit, cat.speedFactor, ctx.traits, ctx.needs, world.features), sound in interact.ts.
   host.on<Settings>("settings-changed", (s) => {
-    settings = s;
-    if (!s.features.multiMonitor && monId !== world.primary().id) place(cat.x, world.primary());
+    settings = withDefaults(s);
+    if (!settings.features.multiMonitor && world.monitorAt(cat.x, cat.y - 1).id !== world.primary().id) {
+      brain.stop();
+      place(cat.x, world.primary());
+      cat.place(cat.x, cat.y); // drop any motion aimed at the other screen
+    }
     wake();
   });
   host.on<MonitorInfo[]>("monitors-changed", (ms) => {
@@ -169,14 +183,33 @@ async function runPrimary() {
     place(cat.x, world.monitor(monId) ?? world.primary());
     wake();
   });
+  // Settings "Reset cat" (Rust deleted the saved state): default needs, back on the primary's Dock, a new personality.
   host.on("reset", () => {
     needs = { ...NEEDS0 };
-    place(world.primary().frame.x + world.primary().frame.w / 2, world.primary());
     brain.stop();
+    const pm = world.primary();
+    place(pm.dock && pm.dock.y >= pm.frame.y + pm.frame.h / 2 ? pm.dock.x + pm.dock.w / 2 : pm.frame.x + pm.frame.w / 2, pm);
+    cat.place(cat.x, cat.y);
+    cat.mirrored = Math.random() < 0.5;
+    void host.saveSettings({ ...settings, traits: randomTraits() }); // broadcasts settings-changed (overlay + settings window)
     void save();
     wake();
   });
   host.on<MenuAction>("menu", (a) => {
+    if (a === "pause") {
+      // Rust hides/shows the overlays; we stop the loop entirely and drop every hit region.
+      world.paused = !world.paused;
+      if (world.paused) {
+        clearTimeout(timer);
+        cancelAnimationFrame(raf);
+        host.setHitRegions([]);
+        for (const id of drawn.keys()) host.emitDraw(id, { items: [] });
+        drawn.clear();
+        [lastHit, lastMask] = ["", null];
+        return;
+      }
+      last = performance.now(); // no catch-up of the paused time
+    } else if (world.paused && a !== "quit") return; // nothing else runs while paused (Rust handles settings)
     if (a === "quit") void save().then(() => host.readyToQuit());
     else if (a === "nap") brain.interrupt(napNow, PRIORITY.USER);
     else m4.menu(a); // M4: feed (bowl), yarn, box, summon
@@ -189,5 +222,12 @@ async function runPrimary() {
     const { mountDebug } = await import("./debug");
     mountDebug({ brain, cat, ctx, wake });
   }
+  // Perf harness (DESKAT_PERF env in Rust -> ?perf=): pins the cat asleep or pacing for CPU/RAM measurements.
+  const perf = new URLSearchParams(location.search).get("perf");
+  if (perf?.startsWith("sleep") || perf === "walk")
+    brain.interrupt({ id: "perf", score: () => 0, *run(c) {
+      if (perf !== "walk") yield c.goTo("sleep");
+      for (;;) yield perf !== "walk" ? { until: () => false } : c.walkTo(c.x < (c.range[0] + c.range[1]) / 2 ? c.range[1] - 50 : c.range[0] + 50);
+    } }, PRIORITY.DRAG);
   step();
 }

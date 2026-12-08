@@ -260,7 +260,7 @@ export class Toys {
 
   /** Changes whenever a toy hit region moved or changed frame. */
   hitKey(): string {
-    return this.list.map((t) => (this.hidden(t) || t.ghost ? "" : `${t.id}${Math.round(t.x)},${Math.round(t.y)},${t.frame}${t.empty}`)).join("|");
+    return `${this.zoom()}:` + this.list.map((t) => (this.hidden(t) || t.ghost ? "" : `${t.id}${Math.round(t.x)},${Math.round(t.y)},${t.frame}${t.empty}`)).join("|"); // zoom: scale changes too
   }
   /** Hit regions (masks only when Rust doesn't have that frame yet). */
   hitRegions(): HitRegion[] {

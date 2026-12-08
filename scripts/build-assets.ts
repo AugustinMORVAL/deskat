@@ -1,15 +1,20 @@
 // Build runtime sprite data from assets/ (read-only) into public/generated/.
 // Usage: pnpm assets            (build + report + validate src/data/animations.json)
 //        pnpm assets --selftest (same, then assert one decoded mask matches its PNG)
+// Paths are configuration, never per-move code (scripts/newmove.check.ts builds a scratch copy):
+//   DESKAT_ASSETS (default assets/), DESKAT_OUT (default public/generated/, wiped first),
+//   DESKAT_ANIMS (default src/data/animations.json).
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, copyFileSync, rmSync } from "node:fs";
-import { join, basename } from "node:path";
+import { join, basename, resolve } from "node:path";
 import assert from "node:assert/strict";
 import { PNG } from "pngjs";
 import type { AnimationsFile, Anchor, FrameSprite, RowSprites, SheetSprites, SpritesFile } from "../src/types/assets.ts";
+import { findPath } from "../src/overlay/graph.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const CHAR_DIR = join(ROOT, "assets/characters/iris");
-const OUT = join(ROOT, "public/generated");
+const ASSETS = resolve(process.env.DESKAT_ASSETS || join(ROOT, "assets"));
+const CHAR_DIR = join(ASSETS, "characters/iris");
+const OUT = resolve(process.env.DESKAT_OUT || join(ROOT, "public/generated"));
 const FRAMES_PER_ROW = 6;
 
 // Alignment tolerances (warnings only; art is final).
@@ -92,7 +97,7 @@ const rowIds = [...pngIds.filter((id) => known[id]).sort((a, b) => known[a].atla
 
 // animations.json (if present) wins over the asset manifest for anchor/playback in the checks below,
 // using the animation whose id equals the row id (e.g. peek: manifest says feet, app says bottom_edge).
-const animPath = join(ROOT, "src/data/animations.json");
+const animPath = resolve(process.env.DESKAT_ANIMS || join(ROOT, "src/data/animations.json"));
 const animFile: AnimationsFile | null = existsSync(animPath) ? readJson(animPath) : null;
 const appDef = (id: string) => animFile?.animations?.find((a) => a.id === id);
 
@@ -149,7 +154,7 @@ rowIds.forEach((id, rowIndex) => {
 // ---------- objects & effects (horizontal strips) ----------
 const sheetStats: Record<string, FrameStats[]> = {};
 function buildSheets(dir: string, outDir: string, outRel: string): Record<string, SheetSprites> {
-  const items: Record<string, any> = readJson(join(ROOT, dir, "manifest.json")).items;
+  const items: Record<string, any> = readJson(join(dir, "manifest.json")).items;
   const out: Record<string, SheetSprites> = {};
   mkdirSync(join(OUT, outDir), { recursive: true });
   const entries: [string, string, number, number, number][] = []; // key, file, fw, fh, frames
@@ -158,12 +163,12 @@ function buildSheets(dir: string, outDir: string, outRel: string): Record<string
     else entries.push([id, it.file, it.frameWidth, it.frameHeight, it.frames]);
   }
   for (const [key, file, fw, fh, frames] of entries) {
-    const png = readPng(join(ROOT, dir, file));
+    const png = readPng(join(dir, file));
     if (png.width !== fw * frames || png.height !== fh) {
       errors.push(`${dir}/${file}: PNG is ${png.width}x${png.height}, expected ${fw * frames}x${fh}`);
       continue;
     }
-    copyFileSync(join(ROOT, dir, file), join(OUT, outDir, file));
+    copyFileSync(join(dir, file), join(OUT, outDir, file));
     const stats = Array.from({ length: frames }, (_, f) => analyseCell(png, f * fw, 0, fw, fh));
     sheetStats[key] = stats;
     out[key] = { image: `${outRel}/${file}`, frameWidth: fw, frameHeight: fh, frames: stats.map((s) => s.sprite) };
@@ -173,8 +178,8 @@ function buildSheets(dir: string, outDir: string, outRel: string): Record<string
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
-const objects = buildSheets("assets/objects", "objects", "objects");
-const effects = buildSheets("assets/effects", "effects", "effects");
+const objects = buildSheets(join(ASSETS, "objects"), "objects", "objects");
+const effects = buildSheets(join(ASSETS, "effects"), "effects", "effects");
 
 writeFileSync(join(OUT, "iris_atlas.png"), PNG.sync.write(atlas));
 const sprites: SpritesFile = {
@@ -229,6 +234,8 @@ else {
     for (const name of names) if (!a.events?.some((ev) => ev.name === name)) animErrors.push(`${id}: missing event "${name}"`);
   }
   for (const r of rowIds) if (!used.has(r)) animErrors.push(`asset row "${r}" is not referenced by any animation`);
+  const edges = (id: string) => anims.find((x) => x.id === id)?.transitions;
+  for (const a of anims) if (a.variety && !findPath(edges, "sit", a.id)) warnings.push(`${a.id}: flagged variety but not reachable from "sit" (add "${a.id}" to sit's transitions)`);
   animStatus = animErrors.length ? `FAILED (${animErrors.length} errors)` : `OK (${anims.length} animations)`;
 }
 

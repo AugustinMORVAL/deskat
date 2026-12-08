@@ -27,6 +27,9 @@ export interface AnimationDef {
   effects?: EffectAttach[];
   transforms?: Transform[]; // code-side polish applied by the renderer
   mask: string; // "iris/<rowId>": masks file key; frame mapping follows `source`
+  // Idle variety: the "variety" behavior plays it now and then (a new move with no code). It must be
+  // reachable from "sit" through `transitions` (add it to sit's list); build-assets warns otherwise.
+  variety?: boolean;
 }
 
 export interface EffectAttach {

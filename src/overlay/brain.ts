@@ -71,7 +71,8 @@ export function select(list: readonly Behavior[], c: Ctx, last: string, rnd = Ma
 }
 
 /** Interrupt priorities: higher preempts lower (and equal). Autonomous behaviors run at AUTO. */
-export const PRIORITY = { AUTO: 0, WORLD: 10, USER: 20, DRAG: 30 } as const;
+// QUIET (M5: full-screen app, meeting) outranks clicks, petting and menu requests; only a drag beats it.
+export const PRIORITY = { AUTO: 0, WORLD: 10, USER: 20, QUIET: 25, DRAG: 30 } as const;
 
 const TICK_MS: [number, number] = [1000, 2000];
 const SWITCH_MARGIN = 1.5; // a running ongoing behavior yields only to something clearly better (noise-free scores)

@@ -54,7 +54,6 @@ export function mountInteract({ cat, brain, ctx, renderer, frame, settings, wake
   let batAt = -Infinity;
   let noticeAt = -Infinity;
   let burstAt = -Infinity;
-  let paused = false; // mirrors Rust's pause (toggled by the "pause" menu) for set_menu_state
 
   m3.settings = settings;
   m3.unit = () => cat.unit;
@@ -97,7 +96,7 @@ export function mountInteract({ cat, brain, ctx, renderer, frame, settings, wake
     const g = global(e);
     if (e.button !== 0 || down || !overCat(g.x, g.y)) return;
     canvas.setPointerCapture(e.pointerId);
-    host.setCapture(true); // already on press: the window must stay interactive once the cursor leaves the cat
+    host.setCapture("cat", true); // already on press: the window must stay interactive once the cursor leaves the cat
     down = { ...g, id: e.pointerId };
   });
   canvas.addEventListener("pointermove", (e) => {
@@ -109,7 +108,7 @@ export function mountInteract({ cat, brain, ctx, renderer, frame, settings, wake
   const release = (e: PointerEvent) => {
     if (!down || e.pointerId !== down.id) return;
     down = null;
-    host.setCapture(false);
+    host.setCapture("cat", false);
     if (drag) drop();
     else click();
   };
@@ -178,7 +177,7 @@ export function mountInteract({ cat, brain, ctx, renderer, frame, settings, wake
     placeDot(p.x, p.y, frame());
     const speed = prev ? (Math.hypot(p.x - prev.x, p.y - prev.y) / Math.max(1, t - prev.t)) * 1000 : 0;
     prev = { x: p.x, y: p.y, t };
-    if (down || drag) return;
+    if (down || drag || world.paused) return;
     const cur = brain.current;
     if (overCat(p.x, p.y)) {
       strokes.feed(p.x, p.y, t);
@@ -208,7 +207,7 @@ export function mountInteract({ cat, brain, ctx, renderer, frame, settings, wake
   // ---------- laser pointer (menu toggle) ----------
   const toggleLaser = (on: boolean, tired = false) => {
     setLaser(on, performance.now());
-    host.setMenuState(on, paused);
+    host.setMenuState(on, world.paused); // world.paused: main.ts mirrors Rust's pause
     if (on) {
       if (world.cursor) placeDot(world.cursor.x, world.cursor.y, frame());
       interrupt(M3.laser, PRIORITY.USER);
@@ -216,13 +215,12 @@ export function mountInteract({ cat, brain, ctx, renderer, frame, settings, wake
     wake();
   };
   host.on<MenuAction>("menu", (a) => {
-    if (a === "pause") paused = !paused;
-    else if (a === "laser") toggleLaser(!laser.on);
+    if (a === "laser" && !world.paused) toggleLaser(!laser.on);
   });
 
   // ---------- typing reactions (counts only; see typing.ts) ----------
   host.on<InputActivity>("input-activity", (a) => {
-    if (!onActivity(a) || !settings().features.typingReactions) return;
+    if (!onActivity(a) || !settings().features.typingReactions || world.paused) return;
     const t = performance.now();
     const cur = brain.current;
     if (t < burstAt + BURST_COOLDOWN_MS || (cur && cur.priority > PRIORITY.AUTO) || !cat.grounded) return;

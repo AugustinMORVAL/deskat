@@ -93,7 +93,14 @@ fn make_panel(win: &WebviewWindow, show: bool) -> tauri::Result<()> {
 }
 
 fn create_overlay(app: &AppHandle, m: &Monitor, show: bool) -> tauri::Result<WebviewWindow> {
-    let win = WebviewWindowBuilder::new(app, overlay_label(&m.id), WebviewUrl::App("index.html".into()))
+    // Perf harness: DESKAT_PERF=sleep|walk pins the cat (read by main.ts), =blank loads an empty
+    // page (the WKWebView floor). Diagnostic only; unset in normal use.
+    let url = match std::env::var("DESKAT_PERF") {
+        Ok(v) if v == "blank" => WebviewUrl::App("perf-blank.html".into()),
+        Ok(v) => WebviewUrl::App(format!("index.html?perf={v}").into()),
+        Err(_) => WebviewUrl::App("index.html".into()),
+    };
+    let win = WebviewWindowBuilder::new(app, overlay_label(&m.id), url)
         .title("desKat")
         .position(m.frame.x, m.frame.y)
         .inner_size(m.frame.w, m.frame.h)
@@ -211,6 +218,9 @@ fn spawn_poller(app: AppHandle) {
             let st = app.state::<Backend>();
             let mut last = (f64::NAN, f64::NAN);
             let mut tick: u32 = 0;
+            // Perf harness: DESKAT_PERF_CURSOR=far|near replaces the real cursor with one circling far
+            // from / around the cat, to measure the cost of cursor traffic without touching the mouse.
+            let synthetic = std::env::var("DESKAT_PERF_CURSOR").ok();
             loop {
                 std::thread::sleep(Duration::from_millis(16));
                 tick = tick.wrapping_add(1);
@@ -221,7 +231,7 @@ fn spawn_poller(app: AppHandle) {
                 if st.paused.load(Relaxed) {
                     continue;
                 }
-                let (cx, cy) = p.cursor_position();
+                let (cx, cy) = synthetic.as_deref().map_or_else(|| p.cursor_position(), |mode| fake_cursor(&st, mode, tick));
                 if (cx, cy) != last {
                     last = (cx, cy);
                     emit_primary(&app, "cursor", CursorPos { x: cx, y: cy });
@@ -245,6 +255,18 @@ fn spawn_poller(app: AppHandle) {
             }
         })
         .expect("spawn poller");
+}
+
+/// Perf harness cursor (DESKAT_PERF_CURSOR): "near" = a 150 pt circle around the cat, "far" = a
+/// 300 pt circle around the primary screen's centre, anything else = parked there (ignores the
+/// real mouse, so a measurement is not skewed by whoever is using the machine).
+fn fake_cursor(st: &Backend, mode: &str, tick: u32) -> (f64, f64) {
+    let a = if mode == "near" || mode == "far" { f64::from(tick) * 0.05 } else { 0.0 };
+    let (cx, cy, r) = match (mode == "near", st.hit.lock().unwrap().regions.centre("cat")) {
+        (true, Some((x, y))) => (x, y, 150.0),
+        _ => st.monitors.lock().unwrap().iter().find(|m| m.primary).map_or((500.0, 400.0, 300.0), |m| (m.frame.x + m.frame.w / 2.0, m.frame.y + m.frame.h / 3.0, 300.0)),
+    };
+    (cx + r * a.cos(), cy + r * a.sin())
 }
 
 // ---------- world + input activity ----------

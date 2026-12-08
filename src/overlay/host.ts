@@ -93,6 +93,8 @@ const local = (key: string) => {
 };
 
 // ---------- API ----------
+const captures = new Set<string>(); // owners currently needing capture (cat drag, toy drag, ...)
+
 export const host = {
   overlayInfo: async (): Promise<OverlayInfo> => {
     if (!inTauri) return { monitor: fakeMonitors()[0]!, monitors: fakeMonitors() };
@@ -110,8 +112,12 @@ export const host = {
   setHitRegions(regions: HitRegion[]) {
     if (inTauri) void call("set_hit_regions", { regions });
   },
-  setCapture(on: boolean) {
-    if (inTauri) void call("set_capture", { on });
+  /** Capture is on while any owner wants it: one releasing never cuts another's drag short. */
+  setCapture(owner: string, on: boolean) {
+    const was = captures.size > 0;
+    if (on) captures.add(owner);
+    else captures.delete(owner);
+    if (inTauri && was !== captures.size > 0) void call("set_capture", { on: !was });
   },
   setMenuState(laser: boolean, paused: boolean) {
     if (inTauri) void call("set_menu_state", { laser, paused });

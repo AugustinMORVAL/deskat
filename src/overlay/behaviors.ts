@@ -1,6 +1,9 @@
 // M2 autonomous behaviors (PLAN §4.1-4.5). Each entry: a score from needs, traits, time of day and
 // context, and a tiny state machine (generator) over the cat API. M3/M4 register more entries.
-import { register, type Behavior, type CatApi, type Wait } from "./brain";
+import animationsJson from "../data/animations.json";
+import { play } from "../sound";
+import type { AnimationsFile } from "../types/assets";
+import { register, type Behavior, type CatApi, type Ctx, type Wait } from "./brain";
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const chance = (p: number) => Math.random() < p;
@@ -44,6 +47,28 @@ function* idleFidget(cat: CatApi, steps: number): Generator<Wait, void, void> {
     }
   }
 }
+
+/** Walks to a spot (if `walk`), sits, sleeps via the transition graph, wakes slowly. */
+function* napScript(cat: CatApi, c: Ctx, walk: boolean): Generator<Wait, void, void> {
+  if (walk) yield cat.walkTo(spot(cat, 60));
+  yield cat.goTo("sit");
+  yield cat.wait(rand(800, 2500));
+  yield cat.goTo("sleep"); // sit -> lie_down_to_sleep -> sleep
+  const minutes = rand(3, 12) * (1 + 0.5 * c.traits.lazy) * (c.day < 0 ? 1.5 : 1);
+  yield { until: () => c.needs.energy >= 98, ms: minutes * 60_000 };
+  if (chance(0.5)) {
+    yield cat.goTo("loaf"); // wake slowly
+    yield cat.wait(rand(2000, 6000));
+  }
+  yield cat.goTo("stretch");
+  yield cat.goTo("idle");
+  yield cat.wait(rand(1000, 2500));
+}
+
+// Animations flagged `variety` in animations.json: new moves the cat performs with no code change.
+const VARIETY = (animationsJson as AnimationsFile).animations.filter((a) => a.variety).map((a) => a.id);
+const MEOW_EVERY_MS = 120_000;
+let meowAt = -Infinity;
 
 export const M2_BEHAVIORS: Behavior[] = [
   {
@@ -101,21 +126,7 @@ export const M2_BEHAVIORS: Behavior[] = [
       if (tired < 0.1) return 0.02;
       return 0.05 + 1.3 * tired * tired + 0.3 * c.traits.lazy + 0.45 * pos(-c.day);
     },
-    *run(cat, c) {
-      if (chance(0.5)) yield cat.walkTo(spot(cat, 60));
-      yield cat.goTo("sit");
-      yield cat.wait(rand(800, 2500));
-      yield cat.goTo("sleep"); // sit -> lie_down_to_sleep -> sleep
-      const minutes = rand(3, 12) * (1 + 0.5 * c.traits.lazy) * (c.day < 0 ? 1.5 : 1);
-      yield { until: () => c.needs.energy >= 98, ms: minutes * 60_000 };
-      if (chance(0.5)) {
-        yield cat.goTo("loaf"); // wake slowly
-        yield cat.wait(rand(2000, 6000));
-      }
-      yield cat.goTo("stretch");
-      yield cat.goTo("idle");
-      yield cat.wait(rand(1000, 2500));
-    },
+    run: (cat, c) => napScript(cat, c, chance(0.5)),
   },
   {
     id: "zoomies",
@@ -186,14 +197,31 @@ export const M2_BEHAVIORS: Behavior[] = [
       if (Math.abs(x - cat.x) > 20 * cat.unit) yield cat.walkTo(x);
       yield cat.face(c.cursor.x < cat.x);
       yield cat.goTo("sit");
+      if ((c.needs.hunger > 60 || c.needs.affection < 40) && c.now > meowAt + MEOW_EVERY_MS) {
+        meowAt = c.now;
+        play("meow"); // silent unless sound is on (and not muted)
+      }
       yield cat.wait(rand(4000, 9000));
+    },
+  },
+  {
+    // Any animations.json entry flagged `variety` (a new move dropped in as data), now and then.
+    id: "variety",
+    score: (c) => (VARIETY.length ? 0.12 + 0.15 * c.traits.curious : 0),
+    *run(cat) {
+      const id = VARIETY[Math.floor(Math.random() * VARIETY.length)]!;
+      yield cat.goTo(id);
+      if (cat.pose !== id) return; // unreachable from here (see AnimationDef.variety)
+      yield cat.wait(rand(2500, 6000)); // loops play a while; one-shots already finished
+      yield cat.goTo("sit");
+      yield cat.wait(rand(1000, 2500));
     },
   },
 ];
 register(...M2_BEHAVIORS);
 
-/** Menu "nap" (or any caller): go to sleep now, regardless of scores. */
-export const napNow = M2_BEHAVIORS.find((b) => b.id === "nap")!;
+/** Menu "Nap now" (or any caller): walk to a spot and sleep, regardless of scores. */
+export const napNow: Behavior = { id: "nap", score: () => 0, run: (cat, c) => napScript(cat, c, true) };
 
 /** Shared by interrupts: wait for the cat to be back on its feet (e.g. after a fall). */
 export const fallBehavior: Behavior = {
